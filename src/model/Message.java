@@ -1,5 +1,6 @@
 package model;
 
+// Message wrapper used for communication between subsystems
 public class Message {
     public final MessageType type;
     public final String correlationId; // event id works
