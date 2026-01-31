@@ -7,6 +7,7 @@ Students
   - Worked on: csv parser, model package, SchedulerSubsystem, UML Class Diagram
 - Fareed El Bokl - 101256495
 - Hakan Khan - 101237616
+  - Worked on: DroneSubsystem, FireIncidentSubsystem, App (main class), IncidentCsvReaderTest, DroneSubsystemTest, FireIncidentSubsystemTest, SchedulerSubsystemTest
 - Random Hygaard - 101273397
 
 ---
