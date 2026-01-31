@@ -3,6 +3,7 @@
 
 ## Students
 - Aarjav Mitkari - 101268372
+  - Worked on: csv parser, model package and SchedulerSubsystem
 - Fareed El Bokl - 101256495
 - Hakan Khan - 101237616
 - Random Hygaard - 101273397
