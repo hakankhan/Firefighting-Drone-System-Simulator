@@ -1,11 +1,12 @@
 package io;
+
 import model.*;
+
 import java.io.*;
 import java.util.*;
 
 // Read fire/drone events from a CSV file and converts them into FireEvent objects
 public class IncidentCsvReader {
-
     // Read the CSV file and returns a list of FireEvent objects
     public List<FireEvent> read(File file) throws IOException {
         List<FireEvent> events = new ArrayList<>();

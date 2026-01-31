@@ -1,0 +1,107 @@
+package gui;
+
+import model.Zone;
+import subsystems.DroneSubsystem;
+import subsystems.FireIncidentSubsystem;
+
+import javax.swing.*;
+import java.awt.*;
+import java.util.List;
+
+public class renderPanel extends JPanel {
+    private int scale;
+    private List<Zone> zones;
+    private List<DroneSubsystem> drones;
+    private List<FireIncidentSubsystem> fires;
+
+    // temporary colours
+    private Color zoneColor = new Color(0, 100, 255);
+    private Color droneColor = Color.RED;
+    private Color fireColor = Color.ORANGE;
+    private boolean showLabels = true;
+
+    public renderPanel(int scale) {
+        this.scale = scale;
+        setBackground(Color.WHITE);
+        setOpaque(true);
+    }
+
+    public void setZones(List<Zone> zones) {
+        this.zones = zones;
+        repaint();
+    }
+
+    public void setDrones(List<DroneSubsystem> drones) {
+        this.drones = drones;
+        repaint();
+    }
+
+    @Override
+    protected void paintComponent(Graphics g) {
+        super.paintComponent(g);
+        Graphics2D g2d = (Graphics2D) g;
+
+        paintZones(g2d);
+//        paintFires(g2d);
+//        paintDrones(g2d);
+    }
+
+    private void paintZones(Graphics2D g2d) {
+        if (zones == null) return;
+
+        for (Zone zone : zones) {
+            paintZone(g2d, zone);
+        }
+    }
+
+    private void paintZone(Graphics2D g2d, Zone zone) {
+        Point[] boundingBox = zone.getBoundingBox();
+        double actualScale = scale / 100.0;
+
+        int x = (int) ((int) boundingBox[0].getX() * actualScale);
+        int y = (int) ((int) boundingBox[0].getY() * actualScale);
+        int width = (int) ((int) (boundingBox[1].getX() - x) * actualScale);
+        int height = (int) ((int) (boundingBox[1].getY() - y) * actualScale);
+
+        // fill
+        g2d.setColor(new Color(zoneColor.getRed(), zoneColor.getGreen(),
+                zoneColor.getBlue(), 40));
+        g2d.fillRect(x, y, width, height);
+
+        // border
+        g2d.setColor(zoneColor);
+        g2d.setStroke(new BasicStroke(2));
+        g2d.drawRect(x, y, width, height);
+
+        // label
+        if (showLabels) {
+            paintZoneLabel(g2d, zone);
+        }
+    }
+
+    private void paintZoneLabel(Graphics2D g2d, Zone zone) {
+        Point mid = zone.returnMidPoint();
+        String label = "Zone " + zone.getId();
+        double actualScale = scale / 100.0;
+
+        // draw background for better readability
+        FontMetrics fm = g2d.getFontMetrics();
+        int textWidth = fm.stringWidth(label);
+        int textHeight = fm.getHeight();
+
+        g2d.setColor(new Color(255, 255, 255, 200));
+        g2d.fillRect((int) ((int) mid.getX() * actualScale - (double) textWidth / 2 - 2),
+                (int) ((int) mid.getY() * actualScale - (double) textHeight / 2 - 2),
+                textWidth + 4, textHeight + 4);
+
+        // draw text
+        g2d.setColor(Color.BLACK);
+        g2d.drawString(label,
+                (int) ((int) mid.getX() * actualScale - (double) textWidth / 2),
+                (int) ((int) mid.getY() * actualScale + (double) textHeight / 4));
+    }
+
+    public void setScale(int scale) {
+        this.scale = scale;
+    }
+}
