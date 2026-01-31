@@ -4,10 +4,11 @@ SYSC-3303:G1
 ---
 Students
 - Aarjav Mitkari - 101268372
-  - Worked on: csv parser, model package, SchedulerSubsystem, UML Class Diagram
+  - Worked on: csv parser for events, model package, SchedulerSubsystem, UML Class Diagram
 - Fareed El Bokl - 101256495
-- Hakan Khan - 101237616
   - Worked on: DroneSubsystem, FireIncidentSubsystem, App (main class), IncidentCsvReaderTest, DroneSubsystemTest, FireIncidentSubsystemTest, SchedulerSubsystemTest
+- Hakan Khan - 101237616
+  - Worked on: all GUI components, and hooks to other components, csv parser for zones, Sequence Diagram
 - Random Hygaard - 101273397
 
 ---

@@ -7,6 +7,8 @@ import transport.InMemoryTransport;
 import transport.Transport;
 
 import java.io.File;
+import java.util.ArrayList;
+import java.util.List;
 
 public class App {
     public static void main(String[] args) {
@@ -31,8 +33,14 @@ public class App {
 
         // Create the threads (subsystems) and start them. Each Subsystem is passed in the same Transport object, so they can communicate with each other
         Thread schedulerThread = new Thread(new SchedulerSubsystem(t, gui, zoneInput), "Scheduler");
-        Thread droneThread = new Thread(new DroneSubsystem(t), "Drone");
+        DroneSubsystem drone = new DroneSubsystem(t);
+        Thread droneThread = new Thread(drone, "Drone");
         Thread fireThread = new Thread(new FireIncidentSubsystem(t, new IncidentCsvReader(), eventInput), "FireIncident");
+
+        List<DroneSubsystem> drones = new ArrayList<>();
+        drones.add(drone);
+
+        gui.addDrones(drones);
 
         schedulerThread.start();
         droneThread.start();

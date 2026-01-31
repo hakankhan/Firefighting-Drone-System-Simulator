@@ -43,7 +43,7 @@ public class renderPanel extends JPanel {
 
         paintZones(g2d);
 //        paintFires(g2d);
-//        paintDrones(g2d);
+        paintDrones(g2d);
     }
 
     private void paintZones(Graphics2D g2d) {
@@ -99,6 +99,30 @@ public class renderPanel extends JPanel {
         g2d.drawString(label,
                 (int) ((int) mid.getX() * actualScale - (double) textWidth / 2),
                 (int) ((int) mid.getY() * actualScale + (double) textHeight / 4));
+    }
+
+
+    private void paintDrones(Graphics2D g2d) {
+        if (drones == null) return;
+
+        for (DroneSubsystem drone : drones) {
+            paintDrone(g2d, drone);
+        }
+    }
+
+    private void paintDrone(Graphics2D g2d, DroneSubsystem drone) {
+        double actualScale = scale / 100.0;
+        int x = (int) ((int) drone.getLocation().getX() * actualScale);
+        int y = (int) ((int) drone.getLocation().getY() * actualScale);
+
+        // draw drone as a circle
+        g2d.setColor(droneColor);
+        int diameter = (int) (50 * actualScale);
+        g2d.fillOval(x - diameter / 2, y - diameter / 2, diameter, diameter);
+
+        // draw drone "ID"
+        g2d.setColor(Color.BLACK);
+        g2d.drawString("Drone", (int) (x * actualScale), (int) (y * actualScale));
     }
 
     public void setScale(int scale) {
