@@ -1,10 +1,9 @@
 package gui;
 
 import model.Zone;
+import subsystems.DroneSubsystem;
 
 import javax.swing.*;
-import javax.swing.event.ChangeEvent;
-import javax.swing.event.ChangeListener;
 import java.awt.*;
 import java.util.List;
 
@@ -85,11 +84,14 @@ public class GUI {
                     renderer.repaint();
                 }
             });
-
         });
     }
 
     public void addZones(List<Zone> zones) {
         renderer.setZones(zones);
+    }
+
+    public void addDrones(List<DroneSubsystem> drones) {
+        renderer.setDrones(drones);
     }
 }

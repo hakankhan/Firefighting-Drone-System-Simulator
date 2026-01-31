@@ -6,12 +6,15 @@ import model.MessageType;
 import transport.Endpoint;
 import transport.Transport;
 
+import java.awt.*;
+
 public class DroneSubsystem implements Runnable {
     // These are constant values about the drone that we got in iteration 0
     private static final double CAPACITY_LITRES = 11.69;
     private static final double CRUISE_SPEED_MPS = 15.67; // 'MPS' refers to m/s
     private static final double NOZZLE_OPEN_SECONDS = 0.30;
     private static final double DROP_RATE_LPS = 0.67; // 'LPS' refers to L/s
+    private Point location, destination;
 
     // These are the zone1 center coordinates
     private static final double ZONE1_CENTER_X = 350.0;
@@ -28,6 +31,7 @@ public class DroneSubsystem implements Runnable {
 
     public DroneSubsystem(Transport t) {
         this.t = t;
+        location = new Point(50, 50);
     }
 
     @Override
@@ -81,6 +85,7 @@ public class DroneSubsystem implements Runnable {
             // Travel from the base to the zone
             double travelSeconds = travelTimeSecondsToZone(event.zoneId);
             System.out.printf("[DRONE] Traveling BASE -> Zone %d (%.2fs)%n", event.zoneId, travelSeconds);
+            destination = new Point(500, 500);
             sleepSeconds(travelSeconds);
 
             // Drop the required amount of agent (or if we have less than required, then just drop all we have)
@@ -123,6 +128,10 @@ public class DroneSubsystem implements Runnable {
     private static void sleepSeconds(double seconds) throws InterruptedException {
         long ms = (long) Math.round(seconds * 1000.0);
         if (ms > 0) Thread.sleep(ms);
+    }
+
+    public Point getLocation() {
+        return location;
     }
 }
 
