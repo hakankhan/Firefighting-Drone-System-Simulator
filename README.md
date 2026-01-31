@@ -50,27 +50,28 @@ At this stage, the Scheduler primarily acts as a **pass-through communication ch
 ## Project Structure
 ```text
 project-root/
-├─ src/
-│  ├─ App.java
-│  ├─ io/
-│  │  └─ IncidentCsvReader.java
-│  ├─ model/
-│  │  ├─ FireEvent.java
-│  │  ├─ Message.java
-│  │  ├─ EventType.java
-│  │  ├─ MessageType.java
-│  │  └─ Severity.java
-│  ├─ transport/
-│  │  ├─ Transport.java
-│  │  ├─ InMemoryTransport.java
-│  │  └─ Endpoint.java
-│  └─ subsystems/
-│     ├─ SchedulerSubsystem.java
-│     ├─ FireIncidentSubsystem.java
-│     └─ DroneSubsystem.java
-├─ data/
-│  └─ Sample_event_file.csv
-└─ README.md
+|- src/
+|  |- App.java
+|  |- io/
+|  |  |- IncidentCsvReader.java
+|  |- model/
+|  |  |- FireEvent.java
+|  |  |- Message.java
+|  |  |- EventType.java
+|  |  |- MessageType.java
+|  |  |- Severity.java
+|  |- transport/
+|  |  |- Transport.java
+|  |  |- InMemoryTransport.java
+|  |  |- Endpoint.java
+|  |- subsystems/
+|     |- SchedulerSubsystem.java
+|     |- FireIncidentSubsystem.java
+|     |- DroneSubsystem.java
+|─ data/
+|  |- Sample_event_file.csv
+|- tests/
+|- README.md
 ```
 
 ---
