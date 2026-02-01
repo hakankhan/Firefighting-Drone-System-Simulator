@@ -30,6 +30,9 @@ public class SchedulerSubsystem implements Runnable {
     public void run() {
         try {
             List<Zone> zones = reader.read(zoneInput);
+
+            // mock fire event. DELETE LATER
+            zones.getFirst().setFire(new FireEvent("1", "1", 1, EventType.FIRE_DETECTED, Severity.High));
             gui.addZones(zones);
 
             // Continuously listen for incoming messages

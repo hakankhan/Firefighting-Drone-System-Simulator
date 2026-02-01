@@ -11,13 +11,13 @@ public class GUI {
     private int scale;
     private int speed;
     Clock clock;
-    renderPanel renderer;
+    RenderPanel renderer;
 
     // create a GUI instance to get a gui
     public GUI() {
         scale = 50;
         speed = 1;
-        renderer = new renderPanel(scale);
+        renderer = new RenderPanel(scale);
 
         SwingUtilities.invokeLater(() -> {
             // the main frame

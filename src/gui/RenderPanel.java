@@ -1,5 +1,6 @@
 package gui;
 
+import model.FireEvent;
 import model.Zone;
 import subsystems.DroneSubsystem;
 import subsystems.FireIncidentSubsystem;
@@ -8,7 +9,7 @@ import javax.swing.*;
 import java.awt.*;
 import java.util.List;
 
-public class renderPanel extends JPanel {
+public class RenderPanel extends JPanel {
     private int scale;
     private List<Zone> zones;
     private List<DroneSubsystem> drones;
@@ -20,7 +21,7 @@ public class renderPanel extends JPanel {
     private Color fireColor = Color.ORANGE;
     private boolean showLabels = true;
 
-    public renderPanel(int scale) {
+    public RenderPanel(int scale) {
         this.scale = scale;
         setBackground(Color.WHITE);
         setOpaque(true);
@@ -73,6 +74,23 @@ public class renderPanel extends JPanel {
         g2d.setStroke(new BasicStroke(2));
         g2d.drawRect(x, y, width, height);
 
+        if (zone.getFire() != null) {
+            FireEvent fire = zone.getFire();
+            g2d.setColor(fireColor);
+            Point mid = zone.returnMidPoint();
+            for (int i = fire.severity.litres; i >= 0; i -= 10) {
+                double halfSize = (i * 10 * actualScale) / 2.0;
+                g2d.setColor(new Color(fireColor.getRed(), fireColor.getGreen() - (80 - i * 2), 0));
+                g2d.fillRect(
+                        (int) (mid.getX() * actualScale - halfSize),
+                        (int) (mid.getY() * actualScale - halfSize),
+                        (int) (i * 10 * actualScale),
+                        (int) (i * 10 * actualScale)
+                );
+
+            }
+        }
+
         // label
         if (showLabels) {
             paintZoneLabel(g2d, zone);
@@ -89,7 +107,7 @@ public class renderPanel extends JPanel {
         int textWidth = fm.stringWidth(label);
         int textHeight = fm.getHeight();
 
-        g2d.setColor(new Color(255, 255, 255, 200));
+        g2d.setColor(new Color(255, 255, 255, 50));
         g2d.fillRect((int) ((int) mid.getX() * actualScale - (double) textWidth / 2 - 2),
                 (int) ((int) mid.getY() * actualScale - (double) textHeight / 2 - 2),
                 textWidth + 4, textHeight + 4);

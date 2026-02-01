@@ -5,6 +5,7 @@ import java.awt.*;
 public class Zone {
     private final int id;
     private final Point[] boundingBox;
+    private FireEvent fire;
     // stored as [topleft, bottomright]
 
     public Zone(int id, Point topLeft, Point bottomRight) {
@@ -24,5 +25,13 @@ public class Zone {
 
     public Point[] getBoundingBox() {
         return boundingBox;
+    }
+
+    public void setFire(FireEvent fire) {
+        this.fire = fire;
+    }
+
+    public FireEvent getFire() {
+        return fire;
     }
 }

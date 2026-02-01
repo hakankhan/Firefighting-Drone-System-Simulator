@@ -4,13 +4,13 @@ SYSC-3303:G1
 ---
 Students
 - Aarjav Mitkari - 101268372
-  - Worked on: csv parser for events, model package, transport package, SchedulerSubsystem, UML Class Diagram
+  - Worked on: model package, SchedulerSubsystem, UML Class Diagram
 - Fareed El Bokl - 101256495
   - Worked on: DroneSubsystem, FireIncidentSubsystem, App (main class), IncidentCsvReaderTest, DroneSubsystemTest, FireIncidentSubsystemTest, SchedulerSubsystemTest
 - Hakan Khan - 101237616
-  - Worked on: all GUI components, and hooks to other components, csv parser for zones, Sequence Diagram
+  - Worked on: all GUI components, and hooks to other components, Sequence Diagrams
 - Random Hygaard - 101273397
-
+  - Worked on: transport, csv parsers
 ---
 Overview
 This iteration establishes basic communication between the three main subsystems of the firefighting drone system:
