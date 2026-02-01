@@ -68,14 +68,20 @@ project-root/
 |     |- DroneSubsystem.java
 |─ data/
 |  |- Sampleeventfile.csv
-|- tests/
+|- test/
+|  |- io/
+|  |  |- IncidentCsvReaderTest.java
+|  |- subsystems/
+|  |  |- DroneSubsystemTest.java
+|  |  |- FireIncidentSubsystemTest.java
+|  |  |- SchedulerSubsystemTest.java
 |- README.md
 
 ---
 Sample Data
 
 The input csv file is located in: 
-- App.java
+- data/
 
 Example Format:
 
@@ -93,12 +99,16 @@ Running Tests
 JUnit 5 tests are placed in a separate test/ directory.
 
 To run tests in IntelliJ:
+- Mark the 'test' directory as 'test sources root' (If needed). Do this by right-clicking it, then clicking 'Mark Directory As'.
+- If needed, add Junit to the classpath
 - Right-click the test directory or an individual test class
 - Select Run
 
-Tests validate:
-- Correct CSV parsing
-- Proper in-memory message passing via InMemoryTransport
+Test Classes:
+- IncidentCsvReaderTest
+- DroneSubsystemTest
+- FireIncidentSubsystemTest
+- SchedulerSubsystemTest
 
 ---
 Notes
