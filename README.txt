@@ -96,9 +96,11 @@ To run tests in IntelliJ:
 - Right-click the test directory or an individual test class
 - Select Run
 
-Tests validate:
-- Correct CSV parsing
-- Proper in-memory message passing via InMemoryTransport
+Tests classes:
+- IncidentCsvReaderTest
+- DroneSubsystemTest
+- FireIncidentSubsystemTest
+- SchedulerSubsystemTest
 
 ---
 Notes
