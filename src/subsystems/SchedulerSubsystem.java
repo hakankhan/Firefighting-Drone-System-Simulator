@@ -1,12 +1,12 @@
 package subsystems;
 
-import gui.GUI;
 import model.*;
 import transport.*;
 import io.ZoneCsvReader;
 
 import java.io.File;
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.LinkedBlockingQueue;
@@ -15,25 +15,21 @@ import java.util.concurrent.LinkedBlockingQueue;
 public class SchedulerSubsystem implements Runnable {
     private final Transport t;
     private final BlockingQueue<FireEvent> queue = new LinkedBlockingQueue<>();
-    private final GUI gui;
     private final ZoneCsvReader reader;
     private final File zoneInput;
+    private List<Zone> zones;
 
     // Queue to store incoming fire events until a drone is available
-    public SchedulerSubsystem(Transport t, GUI gui, File zoneInput) {
-        this.gui = gui;
+    public SchedulerSubsystem(Transport t, File zoneInput) {
         this.t = t;
         reader = new ZoneCsvReader();
         this.zoneInput = zoneInput;
+        zones = new ArrayList<>();
     }
 
     public void run() {
         try {
-            List<Zone> zones = reader.read(zoneInput);
-
-            // mock fire event. DELETE LATER
-            zones.getFirst().setFire(new FireEvent("1", "1", 1, EventType.FIRE_DETECTED, Severity.High));
-            gui.addZones(zones);
+            zones = reader.read(zoneInput);
 
             // Continuously listen for incoming messages
             while (true) {
@@ -58,5 +54,9 @@ public class SchedulerSubsystem implements Runnable {
         } catch (InterruptedException | IOException e) {
             Thread.currentThread().interrupt();
         }
+    }
+
+    public List<Zone> getZones() {
+        return zones;
     }
 }

@@ -2,6 +2,8 @@ package gui;
 
 import model.Zone;
 import subsystems.DroneSubsystem;
+import subsystems.FireIncidentSubsystem;
+import subsystems.SchedulerSubsystem;
 
 import javax.swing.*;
 import java.awt.*;
@@ -10,14 +12,17 @@ import java.util.List;
 public class GUI {
     private int scale;
     private int speed;
-    Clock clock;
-    RenderPanel renderer;
+    private Clock clock;
+    private RenderPanel renderer;
+    private SchedulerSubsystem schedSubsys;
+    private FireIncidentSubsystem fireSubsys;
 
     // create a GUI instance to get a gui
     public GUI() {
         scale = 50;
         speed = 1;
         renderer = new RenderPanel(scale);
+        this.schedSubsys = null;
 
         SwingUtilities.invokeLater(() -> {
             // the main frame
@@ -87,11 +92,20 @@ public class GUI {
         });
     }
 
-    public void addZones(List<Zone> zones) {
+    public void setDrones(List<DroneSubsystem> drones) {
+        renderer.setDrones(drones);
+    }
+
+    public void setSchedulerSubsys(SchedulerSubsystem s) {
+        this.schedSubsys = s;
+        List<Zone> zones;
+        do {
+            zones = s.getZones();
+        } while (zones.isEmpty());
         renderer.setZones(zones);
     }
 
-    public void addDrones(List<DroneSubsystem> drones) {
-        renderer.setDrones(drones);
+    public void setFireSubsys(FireIncidentSubsystem f) {
+        this.fireSubsys = f;
     }
 }

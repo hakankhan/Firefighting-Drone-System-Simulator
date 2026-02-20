@@ -32,19 +32,23 @@ public class App {
         GUI gui = new GUI();
 
         // Create the threads (subsystems) and start them. Each Subsystem is passed in the same Transport object, so they can communicate with each other
-        Thread schedulerThread = new Thread(new SchedulerSubsystem(t, gui, zoneInput), "Scheduler");
-        DroneSubsystem drone = new DroneSubsystem(t);
-        Thread droneThread = new Thread(drone, "Drone");
-        Thread fireThread = new Thread(new FireIncidentSubsystem(t, new IncidentCsvReader(), eventInput), "FireIncident");
+        SchedulerSubsystem schedSubsys = new SchedulerSubsystem(t, zoneInput);
+        Thread schedulerThread = new Thread(schedSubsys, "Scheduler");
+        schedulerThread.start();
+        gui.setSchedulerSubsys(schedSubsys);
 
         List<DroneSubsystem> drones = new ArrayList<>();
+        DroneSubsystem drone = new DroneSubsystem(t);
         drones.add(drone);
-
-        gui.addDrones(drones);
-
-        schedulerThread.start();
+        Thread droneThread = new Thread(drone, "Drone");
         droneThread.start();
+        gui.setDrones(drones);
+
+        FireIncidentSubsystem fireSubsys = new FireIncidentSubsystem(t, new IncidentCsvReader(), eventInput);
+        Thread fireThread = new Thread(fireSubsys, "FireIncident");
         fireThread.start();
+        gui.setFireSubsys(fireSubsys);
+
 
         // End the program once all the eventInput events have been completed (The fireThread will exit)
         try {

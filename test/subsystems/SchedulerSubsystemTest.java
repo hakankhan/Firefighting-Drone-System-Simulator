@@ -31,7 +31,7 @@ public class SchedulerSubsystemTest {
         gui.GUI gui = new gui.GUI();
 
         // Create scheduler, and create/start thread
-        SchedulerSubsystem scheduler = new SchedulerSubsystem(transport, gui, zoneFile);
+        SchedulerSubsystem scheduler = new SchedulerSubsystem(transport, zoneFile);
         Thread schedulerThread = new Thread(scheduler, "SchedulerTestThread");
         schedulerThread.start();
 
