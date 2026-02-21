@@ -43,8 +43,8 @@ public class SchedulerDispatchedState implements SchedulerState {
             }
 
             case POLL -> {
-                // Old-style poll during dispatched -> respond with NO_TASK
-                ctx.sendNoTask();
+                // ignore poll while dispatched
+                // To ensure that if drone finishes event and has agent leftover, it starts servicing next event immediately instead of going back to base first
             }
         }
     }

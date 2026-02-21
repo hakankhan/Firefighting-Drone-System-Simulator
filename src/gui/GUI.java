@@ -86,6 +86,12 @@ public class GUI {
                         speedSliderLabel.setText("Paused ");
                     }
                     clock.setSpeed(speed);
+                    synchronized (drones) {
+                        for (DroneSubsystem d : drones) {
+                            d.setSimulationSpeed(speed);
+                        }
+                    }
+
                 }
             });
 
@@ -125,9 +131,14 @@ public class GUI {
         synchronized (this.drones) {
             this.drones.clear();
             this.drones.addAll(drones);
+
+            for (DroneSubsystem d : this.drones) {
+                d.setSimulationSpeed(speed);
+            }
         }
         renderer.setDrones(drones);
     }
+
 
     public void setSchedulerSubsys(SchedulerSubsystem s) {
         this.schedSubsys = s;

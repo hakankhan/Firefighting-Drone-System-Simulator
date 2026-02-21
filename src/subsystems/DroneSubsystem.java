@@ -210,6 +210,19 @@ public class DroneSubsystem implements Runnable {
     private DroneState state = new IdleState();
     private volatile DroneStatus status = DroneStatus.IDLE;
 
+    // Allow for simulation speed control (in GUI)
+    private volatile int simulationSpeed = 1;
+    private final Object speedLock = new Object();
+
+    public void setSimulationSpeed(int speed) {
+        int clamped = Math.max(0, speed);
+        synchronized (speedLock) {
+            simulationSpeed = clamped;
+            if (simulationSpeed > 0) speedLock.notifyAll();
+        }
+    }
+
+
     public DroneSubsystem(Transport t) {
         this(t, 1.0);
     }
@@ -309,9 +322,18 @@ public class DroneSubsystem implements Runnable {
     }
 
     private void sleepSeconds(double seconds) throws InterruptedException {
-        long ms = (long) Math.round(seconds * 1000.0 * simulationTimeScale);
+        if (simulationTimeScale == 0.0) return; // keep fast-test behavior
+
+        int speedSnapshot;
+        synchronized (speedLock) {
+            while (simulationSpeed == 0) speedLock.wait(); // pause
+            speedSnapshot = simulationSpeed;
+        }
+
+        long ms = (long) Math.round(seconds * 1000.0 * simulationTimeScale / speedSnapshot);
         if (ms > 0) Thread.sleep(ms);
     }
+
 
     public Point getLocation() {
         return new Point(location);
