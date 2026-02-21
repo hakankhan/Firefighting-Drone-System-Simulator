@@ -222,12 +222,13 @@ public class SchedulerSubsystem implements Runnable {
      * Uses explicit decision method (Iteration 2 minimal scheduling logic).
      */
     public void dispatchNext() throws InterruptedException {
-        FireEvent next = queue.poll();
+        FireEvent next = queue.peek();     // DON'T remove yet
         if (next == null) return;
 
-        Endpoint chosen = chooseDroneFor(next); // Explicit scheduling decision
-        if (chosen == null) return;
+        Endpoint chosen = chooseDroneFor(next);
+        if (chosen == null) return;        // no drone available, keep it queued
 
+        queue.poll();                      // now remove since we're dispatching
         droneAvailable = false;
         inProgress.incrementAndGet();
 

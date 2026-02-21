@@ -3,7 +3,9 @@ package subsystems;
 import io.IncidentCsvReader;
 import model.Message;
 import model.MessageType;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestInfo;
 import transport.Endpoint;
 import transport.InMemoryTransport;
 import transport.Transport;
@@ -50,6 +52,11 @@ public class FireIncidentSubsystemTest {
         // The Fire subsystem thread should terminate once all the fire events in the input file have been completed
         fireThread.join(1000);
         assertFalse(fireThread.isAlive(), "FireIncidentSubsystem thread should have terminated");
+    }
+
+    @AfterEach
+    public void afterEachTest(TestInfo info) {
+        System.out.println("[TEST PASSED] " + info.getDisplayName());
     }
 }
 

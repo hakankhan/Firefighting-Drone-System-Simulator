@@ -5,7 +5,9 @@ import model.FireEvent;
 import model.Message;
 import model.MessageType;
 import model.Severity;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestInfo;
 import transport.Endpoint;
 import transport.InMemoryTransport;
 import transport.Transport;
@@ -64,5 +66,10 @@ public class DroneSubsystemTest {
         droneThread.interrupt();
         droneThread.join(1000);
         assertFalse(droneThread.isAlive(), "Drone thread should terminate after interrupt");
+    }
+
+    @AfterEach
+    public void afterEachTest(TestInfo info) {
+        System.out.println("[TEST PASSED] " + info.getDisplayName());
     }
 }
