@@ -130,8 +130,9 @@ public class RenderPanel extends JPanel {
 
     private void paintDrone(Graphics2D g2d, DroneSubsystem drone) {
         double actualScale = scale / 100.0;
-        int x = (int) ((int) drone.getLocation().getX() * actualScale);
-        int y = (int) ((int) drone.getLocation().getY() * actualScale);
+        Point location = drone.getLocation();
+        int x = (int) (location.getX() * actualScale);
+        int y = (int) (location.getY() * actualScale);
 
         // draw drone as a circle
         g2d.setColor(droneColor);
@@ -140,7 +141,7 @@ public class RenderPanel extends JPanel {
 
         // draw drone "ID"
         g2d.setColor(Color.BLACK);
-        g2d.drawString("Drone", (int) (x * actualScale), (int) (y * actualScale));
+        g2d.drawString("Drone - " + drone.getStatus().label(), x + 8, y - 8); // Draw a label near the drone with its current status
     }
 
     public void setScale(int scale) {

@@ -7,6 +7,8 @@ import subsystems.SchedulerSubsystem;
 
 import javax.swing.*;
 import java.awt.*;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
 public class GUI {
@@ -16,6 +18,7 @@ public class GUI {
     private RenderPanel renderer;
     private SchedulerSubsystem schedSubsys;
     private FireIncidentSubsystem fireSubsys;
+    private List<DroneSubsystem> drones;
 
     // create a GUI instance to get a gui
     public GUI() {
@@ -23,6 +26,7 @@ public class GUI {
         speed = 1;
         renderer = new RenderPanel(scale);
         this.schedSubsys = null;
+        this.drones = Collections.synchronizedList(new ArrayList<>()); // Use synchronized list to ensure mutual exclusion between threads accessing it
 
         SwingUtilities.invokeLater(() -> {
             // the main frame
@@ -54,6 +58,11 @@ public class GUI {
             control.add(speedSlider);
             control.add(scaleSliderLabel);
             control.add(scaleSlider);
+
+            JLabel activeIncidentsLabel = new JLabel("Active Fires: 0");
+            JLabel droneStatesLabel = new JLabel("Drone State: Idle");
+            control.add(activeIncidentsLabel);
+            control.add(droneStatesLabel);
 
 
             // contains the visual elements of the simulation
@@ -89,10 +98,34 @@ public class GUI {
                     renderer.repaint();
                 }
             });
+
+            // Pull the active fires and the drone state every 200ms
+            Timer uiRefreshTimer = new Timer(200, e -> {
+                if (schedSubsys != null) {
+                    activeIncidentsLabel.setText("Active Fires: " + schedSubsys.getActiveIncidentCount());
+                }
+
+                DroneSubsystem firstDrone = null;
+                synchronized (drones) {
+                    if (!drones.isEmpty()) {
+                        firstDrone = drones.get(0);
+                    }
+                }
+                if (firstDrone != null) {
+                    droneStatesLabel.setText("Drone State: " + firstDrone.getStatus().label());
+                }
+                renderer.repaint();
+            });
+            uiRefreshTimer.start();
         });
     }
 
     public void setDrones(List<DroneSubsystem> drones) {
+        // This block of code can only be executed by one thread at a time
+        synchronized (this.drones) {
+            this.drones.clear();
+            this.drones.addAll(drones);
+        }
         renderer.setDrones(drones);
     }
 
