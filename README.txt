@@ -6,7 +6,7 @@ SYSC-3303:G1
 ## Students
 
 - Aarjav Mitkari – 101268372  
-  Worked on: Scheduler state machine, scheduling logic, unit tests (FSM), UML diagram, State machine diagram
+  Worked on: Scheduler state machine, scheduling logic, unit tests (FSM), Class diagram, State machine diagram
 
 - Fareed El Bokl – 101256495  
   Worked on: Drone state machine, FireIncidentSubsystem, App (main class), subsystem tests  
