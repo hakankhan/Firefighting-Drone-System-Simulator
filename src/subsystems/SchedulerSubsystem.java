@@ -16,7 +16,7 @@ public class SchedulerSubsystem implements Runnable {
 
     private final Transport t;
     private final BlockingQueue<FireEvent> queue = new LinkedBlockingQueue<>();
-    private final GUI gui;
+//    private final GUI gui;
     private final ZoneCsvReader reader;
     private final File zoneInput;
 
@@ -27,9 +27,9 @@ public class SchedulerSubsystem implements Runnable {
     private volatile boolean droneAvailable = false;
     private volatile int activeIncidents = 0;
 
-    public SchedulerSubsystem(Transport t, GUI gui, File zoneInput) {
+    public SchedulerSubsystem(Transport t, File zoneInput) {
         this.t = t;
-        this.gui = gui;
+//        this.gui = gui;
         this.zoneInput = zoneInput;
         this.reader = new ZoneCsvReader();
         this.state = new SchedulerWaitingState();
