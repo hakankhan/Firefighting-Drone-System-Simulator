@@ -1,63 +1,129 @@
-Firefighting Drone System - Iteration 1
+# Firefighting Drone System – Iteration 2  
 SYSC-3303:G1
 
 ---
-Students
-- Aarjav Mitkari - 101268372
-  - Worked on: model package, SchedulerSubsystem, UML Class Diagram
-- Fareed El Bokl - 101256495
-  - Worked on: DroneSubsystem, FireIncidentSubsystem, App (main class), IncidentCsvReaderTest, DroneSubsystemTest, FireIncidentSubsystemTest, SchedulerSubsystemTest
-- Hakan Khan - 101237616
-  - Worked on: all GUI components, and hooks to other components, Sequence Diagrams
-- Random Hygaard - 101273397
-  - Worked on: transport, csv parsers
----
-Overview
-This iteration establishes basic communication between the three main subsystems of the firefighting drone system:
-- Fire Incident Subsystem 
-- Scheduler Subsystem 
-- Drone Subsystem 
 
-The goal of Iteration 1 is to demonstrate that the system can:
-- Read fire/drone events from a CSV file
-- Pass events from the Fire Incident Subsystem to the Scheduler
-- Allow the Drone Subsystem to consult (poll) the Scheduler for work
-- Send completion acknowledgments back through the Scheduler
+## Students
 
-At this stage, the Scheduler primarily acts as a pass-through communication channel. No real scheduling optimization or UDP networking is implemented yet.
+- Aarjav Mitkari – 101268372  
+  Worked on: Scheduler state machine, scheduling logic, unit tests (FSM), UML updates  
+
+- Fareed El Bokl – 101256495  
+  Worked on: Drone state machine, FireIncidentSubsystem, App (main class), subsystem tests  
+
+- Hakan Khan – 101237616  
+  Worked on: GUI components, GUI updates for drone state + active incidents, Sequence Diagrams  
+
+- Random Hygaard – 101273397  
+  Worked on:
 
 ---
-Requirements
+
+## Overview
+
+Iteration 2 extends the system by introducing finite state machines (FSMs) for both:
+
+- Scheduler Subsystem  
+- Drone Subsystem  
+
+The system now supports:
+
+- Explicit scheduling decisions (even with one drone)
+- Drone state transitions (Idle → En Route → Dropping → Returning → Refilling)
+- Scheduler state transitions (Waiting ↔ Dispatched)
+- GUI updates for:
+  - Drone state
+  - Number of active incidents
+
+This iteration assumes a single drone but structures scheduling logic to support multiple drones in Iteration 3.
+
+---
+
+## Iteration 2 Features
+
+### Scheduler Subsystem (State Pattern)
+- WAITING state
+- DISPATCHED state
+- Explicit scheduling decision via:
+
+  chooseDroneFor(FireEvent e)
+
+Even though only one drone exists, this method formalizes scheduling logic and prepares for multi-drone support.
+
+### Drone Subsystem (State Pattern)
+
+Drone states implemented:
+
+- IDLE
+- EN_ROUTE
+- DROPPING_AGENT
+- RETURNING_TO_BASE
+- REFILLING
+
+The drone:
+- Polls the scheduler when idle
+- Sends DRONE_ARRIVED upon reaching zone
+- Sends COMPLETE when incident is resolved
+
+### Scheduling Logic (Iteration 2)
+
+The Scheduler:
+- Queues incoming fire events (FIFO)
+- Dispatches only if drone is available
+- Tracks active incidents using:
+
+  getActiveIncidentCount()
+
+Current decision rule:
+- If droneAvailable == true → dispatch
+- Else → queue
+
+This satisfies:
+“Implement core scheduling logic to decide which drone handles a new fire.”
+
+---
+
+## Requirements
+
 - Java JDK 17 (or compatible)
 - IntelliJ IDEA (recommended)
 - No external libraries required
-- No UDP communication (in-memory transport used)
 
 ---
-Build and Run Instructions
-1. Open the project in IntelliJ IDEA
-2. Ensure the src/ directory is marked as Sources Root
-3. Ensure the data/ directory contains the CSV input file
-4. Run the application by executing:
-- App.java
-5. Observe console output showing:
-- Events read from the CSV
-- Assignments sent to the Drone
-- Completion confirmations forwarded to Fire Incident
+
+## Build and Run Instructions
+
+1. Open project in IntelliJ
+2. Mark src/ as Sources Root
+3. Ensure data/ contains:
+   - Zone CSV
+   - Event CSV
+4. Run:
+   - App.java
+5. Observe:
+   - Fire events read
+   - Assignments sent
+   - Drone state transitions
+   - Completion messages
+   - GUI updates
 
 ---
-Project Structure
+
+## Project Structure
+
 project-root/
 |- src/
 |  |- App.java
 |  |- io/
 |  |  |- IncidentCsvReader.java
+|  |  |- ZoneCsvReader.java
 |  |- model/
 |  |  |- FireEvent.java
 |  |  |- Message.java
 |  |  |- EventType.java
 |  |  |- MessageType.java
 |  |  |- Severity.java
+|  |  |- Zone.java
 |  |- transport/
 |  |  |- Transport.java
 |  |  |- InMemoryTransport.java
@@ -66,53 +132,58 @@ project-root/
 |     |- SchedulerSubsystem.java
 |     |- FireIncidentSubsystem.java
 |     |- DroneSubsystem.java
-|─ data/
+|  |- gui/
+|     |- GUI.java
+|
+|- data/
 |  |- Sampleeventfile.csv
+|  |- Zones.csv
+|
 |- test/
 |  |- io/
 |  |  |- IncidentCsvReaderTest.java
+|  |- model/
+|  |  |- FireEventTest.java
+|  |  |- ZoneTest.java
+|  |  |- MessageTest.java
+|  |- transport/
+|  |  |- InMemoryTransportTest.java
 |  |- subsystems/
-|  |  |- DroneSubsystemTest.java
-|  |  |- FireIncidentSubsystemTest.java
-|  |  |- SchedulerSubsystemTest.java
+|     |- DroneSubsystemTest.java
+|     |- FireIncidentSubsystemTest.java
+|     |- SchedulerSubsystemFsmTest.java
+|
 |- README.md
 
 ---
-Sample Data
 
-The input csv file is located in: 
-- data/
+## Testing
 
-Example Format:
-
-Time,ZoneID,EventType,Severity
-
-14:03:15,3,FIREDETECTED,High
-
-14:10:00,7,DRONEREQUEST,Moderate
-
-Only the event table is parsed in Iteration 1. Zone geometry is deferred to later iterations.
-
----
-Running Tests
-
-JUnit 5 tests are placed in a separate test/ directory.
-
-To run tests in IntelliJ:
-- Mark the 'test' directory as 'test sources root' (If needed). Do this by right-clicking it, then clicking 'Mark Directory As'.
-- If needed, add Junit to the classpath
-- Right-click the test directory or an individual test class
-- Select Run
+All classes are tested using JUnit 5.
 
 Test Classes:
 - IncidentCsvReaderTest
 - DroneSubsystemTest
 - FireIncidentSubsystemTest
-- SchedulerSubsystemTest
+- SchedulerSubsystemFsmTest
+- InMemoryTransportTest
 
 ---
-Notes
 
-1. Polling is used by the Drone Subsystem to consult the Scheduler due to the absence of UDP communication in this iteration.
-2. The Scheduler stores incoming events in an internal queue to preserve arrival order.
-3. The design supports future extensions such as multiple drones, UDP-based communication, and real scheduling logic.
+## Running Tests
+
+1. Mark test/ as Test Sources Root (if needed)
+2. Ensure JUnit 5 is configured
+3. Right-click test folder → Run
+
+Terminal output will display test pass/fail results for each class.
+
+---
+
+## Notes
+
+1. In-memory transport simulates message passing.
+2. State Pattern is used for both Scheduler and Drone.
+3. Scheduling logic is structured for extension to multiple drones.
+4. GUI reflects real-time drone state and active incident count.
+5. The system is designed to scale in Iteration 3 to support multiple drones and throughput optimization.
