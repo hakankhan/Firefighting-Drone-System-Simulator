@@ -15,22 +15,26 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 public class SchedulerSubsystem implements Runnable {
 
-    private final Transport t;
-    private final BlockingQueue<FireEvent> queue = new LinkedBlockingQueue<>();
-    private final ZoneCsvReader reader;
+    private final Transport t;                          // Shared transport for inter-subsystem communication
+    private final BlockingQueue<FireEvent> queue = new LinkedBlockingQueue<>(); // Pending fire events
+    private final ZoneCsvReader reader;                 // Reads zone configuration
     private final File zoneInput;
     private List<Zone> zones;
-    private final AtomicInteger inProgress = new AtomicInteger(0); // Shared with GUI thread via getActiveIncidentCount
 
-    // Iteration 2: scheduler state pattern
+    // Tracks number of active incidents (assigned but not yet completed)
+    // Used by GUI to display active work
+    private final AtomicInteger inProgress = new AtomicInteger(0);
+
+    // Scheduler finite state machine (State Pattern)
     private SchedulerState state;
 
-    // Single-drone bookkeeping
+    // Iteration 2: single-drone availability flag
+    // True → drone idle, False → drone busy
     private volatile boolean droneAvailable = false;
 
     /**
-     * State Pattern interface for the Scheduler FSM.
-     * Every scheduler-state must implement how it handles incoming messages.
+     * State Pattern interface for Scheduler FSM.
+     * Each state defines how incoming messages are handled.
      */
     private interface SchedulerState {
         void onEnter(SchedulerSubsystem ctx);
@@ -39,36 +43,37 @@ public class SchedulerSubsystem implements Runnable {
     }
 
     /**
-     * DISPATCHED:
-     * - Drone has an assignment in progress.
-     * - We still accept FIRE_EVENT and queue it.
-     * - When COMPLETE arrives: return to WAITING and wait for next POLL/availability signal
-     *   before dispatching again (keeps compatibility with poll-based drone flow).
+     * DISPATCHED state:
+     * - A drone currently has an assignment.
+     * - New FIRE_EVENT messages are queued.
+     * - On COMPLETE, transition back to WAITING.
      */
     private class SchedulerDispatchedState implements SchedulerState {
 
         @Override
         public void onEnter(SchedulerSubsystem ctx) {
-            // Optional debug
-            // System.out.println("[SCHED] Enter DISPATCHED");
-            ctx.setDroneAvailable(false);
+            ctx.setDroneAvailable(false); // Mark drone busy
         }
 
         @Override
         public void handleMessage(SchedulerSubsystem ctx, Message m) throws InterruptedException {
             switch (m.type) {
+
+                // New fire → queue it (cannot dispatch yet)
                 case FIRE_EVENT -> ctx.enqueueFireEvent(m);
 
+                // Informational: drone reached zone
                 case DRONE_ARRIVED -> ctx.onDroneArrived(m);
 
+                // Drone finished job
                 case COMPLETE -> {
                     ctx.onComplete(m);
                     ctx.setDroneAvailable(true);
                     ctx.setState(new SchedulerWaitingState());
                 }
 
+                // If drone signals availability again, try dispatch
                 case DRONE_AVAILABLE -> {
-                    // If drone says available while we're dispatched, accept it but be robust.
                     ctx.setDroneAvailable(true);
                     if (ctx.hasQueuedWork()) {
                         ctx.dispatchNext();
@@ -78,10 +83,8 @@ public class SchedulerSubsystem implements Runnable {
                     }
                 }
 
-                case POLL -> {
-                    // ignore poll while dispatched
-                    // To ensure that if drone finishes event and has agent leftover, it starts servicing next event immediately instead of going back to base first
-                }
+                // POLL ignored while dispatched
+                case POLL -> { }
             }
         }
 
@@ -92,31 +95,31 @@ public class SchedulerSubsystem implements Runnable {
     }
 
     /**
-     * WAITING:
-     * - Either no drone available OR queue is empty (or both).
-     * - FIRE_EVENT gets queued.
-     * - POLL/DRONE_AVAILABLE can trigger dispatch if queue not empty.
+     * WAITING state:
+     * - Drone is idle OR queue is empty.
+     * - Can dispatch immediately if drone available and work exists.
      */
     public class SchedulerWaitingState implements SchedulerState {
 
         @Override
-        public void onEnter(SchedulerSubsystem ctx) {
-            // Optional: debug
-            // System.out.println("[SCHED] Enter WAITING");
-        }
+        public void onEnter(SchedulerSubsystem ctx) { }
 
         @Override
         public void handleMessage(SchedulerSubsystem ctx, Message m) throws InterruptedException {
             switch (m.type) {
+
+                // New fire arrives
                 case FIRE_EVENT -> {
                     ctx.enqueueFireEvent(m);
-                    // If drone available, we can dispatch immediately
+
+                    // If drone idle → dispatch immediately
                     if (ctx.isDroneAvailable() && ctx.hasQueuedWork()) {
                         ctx.dispatchNext();
                         ctx.setState(new SchedulerDispatchedState());
                     }
                 }
 
+                // Drone signals availability
                 case DRONE_AVAILABLE -> {
                     ctx.setDroneAvailable(true);
                     if (ctx.hasQueuedWork()) {
@@ -125,18 +128,16 @@ public class SchedulerSubsystem implements Runnable {
                     }
                 }
 
+                // Completion (robustness handling)
                 case COMPLETE -> {
-                    // completion can arrive even if we thought we were waiting (robustness)
                     ctx.onComplete(m);
                     ctx.setDroneAvailable(true);
                 }
 
-                case DRONE_ARRIVED -> {
-                    ctx.onDroneArrived(m);
-                }
+                case DRONE_ARRIVED -> ctx.onDroneArrived(m);
 
+                // Treat POLL as availability signal (backward compatibility)
                 case POLL -> {
-                    // Backward compat (if an old drone uses POLL). Treat as "available right now".
                     ctx.setDroneAvailable(true);
                     if (ctx.hasQueuedWork()) {
                         ctx.dispatchNext();
@@ -159,16 +160,16 @@ public class SchedulerSubsystem implements Runnable {
         this.zoneInput = zoneInput;
         this.reader = new ZoneCsvReader();
         this.zones = new ArrayList<>();
-        this.state = new SchedulerWaitingState();
+        this.state = new SchedulerWaitingState(); // Initial state
     }
 
     @Override
     public void run() {
         try {
             zones = reader.read(zoneInput);
-
             state.onEnter(this);
 
+            // Main scheduler event loop
             while (!Thread.currentThread().isInterrupted()) {
                 Message m = t.receive(Endpoint.SCHEDULER);
                 state.handleMessage(this, m);
@@ -180,18 +181,17 @@ public class SchedulerSubsystem implements Runnable {
 
     // ----------------- Context API used by states -----------------
 
+    // Change scheduler state
     public void setState(SchedulerState newState) {
         this.state = newState;
         newState.onEnter(this);
-        // Optional: show in GUI if you want (add a label like setSchedulerStateText)
-        // System.out.println("[SCHED] State -> " + newState.name());
     }
 
     public List<Zone> getZones() {
         return zones;
     }
 
-    // Total active work = queued incidents + currently assigned incident(s).
+    // Active incidents = queued + currently assigned
     public int getActiveIncidentCount() {
         return queue.size() + inProgress.get();
     }
@@ -208,6 +208,7 @@ public class SchedulerSubsystem implements Runnable {
         return !queue.isEmpty();
     }
 
+    // Add new fire event to queue
     public void enqueueFireEvent(Message m) throws InterruptedException {
         if (!(m.payload instanceof FireEvent fireEvent)) {
             System.out.println("[SCHEDULER] Ignored FIRE_EVENT with invalid payload.");
@@ -216,30 +217,48 @@ public class SchedulerSubsystem implements Runnable {
         queue.put(fireEvent);
     }
 
+    /**
+     * Dispatch next fire event.
+     * Uses explicit decision method (Iteration 2 minimal scheduling logic).
+     */
     public void dispatchNext() throws InterruptedException {
         FireEvent next = queue.poll();
-        if (next == null) {
-            return;
-        }
+        if (next == null) return;
+
+        Endpoint chosen = chooseDroneFor(next); // Explicit scheduling decision
+        if (chosen == null) return;
 
         droneAvailable = false;
         inProgress.incrementAndGet();
-        t.send(Endpoint.DRONE, new Message(MessageType.ASSIGNMENT, next.id, next));
+
+        t.send(chosen, new Message(MessageType.ASSIGNMENT, next.id, next));
         System.out.println("[SCHEDULER] Dispatched " + next.id);
     }
 
+    // Handle completion and notify FireIncident subsystem
     public void onComplete(Message m) throws InterruptedException {
-        // forward to FireIncidentSubsystem
         t.send(Endpoint.FIRE, m);
         inProgress.updateAndGet(count -> Math.max(0, count - 1));
         System.out.println("[SCHEDULER] COMPLETE " + m.correlationId);
     }
 
+    // Informational logging
     public void onDroneArrived(Message m) {
         System.out.println("[SCHEDULER] Drone arrived at zone for event " + m.correlationId);
     }
 
+    // Inform drone no task available
     public void sendNoTask() throws InterruptedException {
         t.send(Endpoint.DRONE, new Message(MessageType.NO_TASK, "none", null));
+    }
+
+    /**
+     * Iteration 2 scheduling logic:
+     * Decide which drone handles this fire.
+     * Currently trivial (only one drone).
+     * Iteration 3 will replace this with multi-drone selection logic.
+     */
+    private Endpoint chooseDroneFor(FireEvent e) {
+        return droneAvailable ? Endpoint.DRONE : null;
     }
 }
