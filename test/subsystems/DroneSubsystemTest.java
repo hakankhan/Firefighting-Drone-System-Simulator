@@ -1,7 +1,10 @@
 package subsystems;
 
+import model.EventType;
+import model.FireEvent;
 import model.Message;
 import model.MessageType;
+import model.Severity;
 import org.junit.jupiter.api.Test;
 import transport.Endpoint;
 import transport.InMemoryTransport;
@@ -35,5 +38,31 @@ public class DroneSubsystemTest {
         droneThread.join(1000);
         assertFalse(droneThread.isAlive(), "Drone thread should terminate after interrupt");
     }
-}
 
+    @Test
+    public void testDroneSendsArrivedAndCompleteDuringService() throws Exception {
+        Transport transport = new InMemoryTransport();
+
+        DroneSubsystem drone = new DroneSubsystem(transport, 0.0);
+        Thread droneThread = new Thread(drone, "DroneServiceTestThread");
+        droneThread.start();
+
+        Message poll = transport.receive(Endpoint.SCHEDULER);
+        assertEquals(MessageType.POLL, poll.type);
+
+        FireEvent event = new FireEvent("E1", "14:03:15", 1, EventType.FIRE_DETECTED, Severity.Low);
+        transport.send(Endpoint.DRONE, new Message(MessageType.ASSIGNMENT, event.id, event));
+
+        Message arrived = transport.receive(Endpoint.SCHEDULER);
+        assertEquals(MessageType.DRONE_ARRIVED, arrived.type);
+        assertEquals(event.id, arrived.correlationId);
+
+        Message complete = transport.receive(Endpoint.SCHEDULER);
+        assertEquals(MessageType.COMPLETE, complete.type);
+        assertEquals(event.id, complete.correlationId);
+
+        droneThread.interrupt();
+        droneThread.join(1000);
+        assertFalse(droneThread.isAlive(), "Drone thread should terminate after interrupt");
+    }
+}

@@ -5,6 +5,7 @@ public enum MessageType {
     POLL,             // Drone -> Scheduler
     ASSIGNMENT,       // Scheduler -> Drone (contains FireEvent)
     NO_TASK,          // Scheduler -> Drone
-    ARRIVED,          // Drone -> Scheduler (drone reached assigned zone)
-    COMPLETE          // Drone -> Scheduler (contains eventId)
+    COMPLETE,         // Drone -> Scheduler (contains eventId)
+    DRONE_ARRIVED,    // Drone -> Scheduler (drone reached assigned zone)
+    DRONE_AVAILABLE   // Optional push-style availability signal
 }

@@ -76,8 +76,8 @@ public class DroneSubsystem implements Runnable {
 
             // Let the scheduler know the drone has arrived to the fire event location
             drone.t.send(Endpoint.SCHEDULER,
-                    new Message(MessageType.ARRIVED, drone.activeEvent.id, drone.activeEvent));
-            System.out.println("[DRONE] Sent ARRIVED for event " + drone.activeEvent.id);
+                    new Message(MessageType.DRONE_ARRIVED, drone.activeEvent.id, drone.activeEvent));
+            System.out.println("[DRONE] Sent DRONE_ARRIVED for event " + drone.activeEvent.id);
             return new DroppingAgentState();
         }
 

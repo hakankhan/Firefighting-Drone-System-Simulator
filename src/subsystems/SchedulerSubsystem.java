@@ -1,8 +1,9 @@
 package subsystems;
 
-import model.*;
-import transport.*;
 import io.ZoneCsvReader;
+import model.*;
+import transport.Endpoint;
+import transport.Transport;
 
 import java.io.File;
 import java.io.IOException;
@@ -12,63 +13,107 @@ import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.atomic.AtomicInteger;
 
-// Scheduler acts as the server that coordinates between FireIncident and Drone subsystems
 public class SchedulerSubsystem implements Runnable {
+
     private final Transport t;
     private final BlockingQueue<FireEvent> queue = new LinkedBlockingQueue<>();
     private final ZoneCsvReader reader;
     private final File zoneInput;
     private List<Zone> zones;
-    private final AtomicInteger inProgress = new AtomicInteger(0); // Use AtomicInteger to ensure mutual exclusion between Scheduler and GUI threads
+    private final AtomicInteger inProgress = new AtomicInteger(0); // Shared with GUI thread via getActiveIncidentCount
 
-    // Queue to store incoming fire events until a drone is available
+    // Iteration 2: scheduler state pattern
+    private SchedulerState state;
+
+    // Single-drone bookkeeping
+    private volatile boolean droneAvailable = false;
+
     public SchedulerSubsystem(Transport t, File zoneInput) {
         this.t = t;
-        reader = new ZoneCsvReader();
         this.zoneInput = zoneInput;
-        zones = new ArrayList<>();
+        this.reader = new ZoneCsvReader();
+        this.zones = new ArrayList<>();
+        this.state = new SchedulerWaitingState();
     }
 
+    @Override
     public void run() {
         try {
             zones = reader.read(zoneInput);
 
-            // Continuously listen for incoming messages
-            while (true) {
-                Message m = t.receive(Endpoint.SCHEDULER);
+            state.onEnter(this);
 
-                switch (m.type) {
-                    // Store incoming fire events
-                    case FIRE_EVENT -> queue.put((FireEvent) m.payload);
-                    case POLL -> { // Drone is asking if there is work available
-                        FireEvent next = queue.poll();
-                        if (next == null) {
-                            t.send(Endpoint.DRONE, new Message(MessageType.NO_TASK, "none", null)); // No work available
-                        } else {
-                            inProgress.incrementAndGet();
-                            t.send(Endpoint.DRONE, new Message(MessageType.ASSIGNMENT, next.id, next)); // Assign next event to the drone
-                        }
-                    }
-                    // Handle 'ARRIVED' message from drone (Added ARRIVED to show drone state progression, needed for iteration 2)
-                    case ARRIVED -> System.out.println("[SCHEDULER] Drone arrived at zone for event " + m.correlationId);
-                    // Drone reports task completion
-                    case COMPLETE -> {
-                        inProgress.updateAndGet(count -> Math.max(0, count - 1));
-                        t.send(Endpoint.FIRE, m);  // forward to FireIncident
-                    }
-                }
+            while (!Thread.currentThread().isInterrupted()) {
+                Message m = t.receive(Endpoint.SCHEDULER);
+                state.handleMessage(this, m);
             }
         } catch (InterruptedException | IOException e) {
             Thread.currentThread().interrupt();
         }
     }
 
+    // ----------------- Context API used by states -----------------
+
+    public void setState(SchedulerState newState) {
+        this.state = newState;
+        newState.onEnter(this);
+        // Optional: show in GUI if you want (add a label like setSchedulerStateText)
+        // System.out.println("[SCHED] State -> " + newState.name());
+    }
+
     public List<Zone> getZones() {
         return zones;
     }
 
-    // Return the total num of events (events waiting to be serviced and those currently being serviced)
+    // Total active work = queued incidents + currently assigned incident(s).
     public int getActiveIncidentCount() {
         return queue.size() + inProgress.get();
+    }
+
+    public boolean isDroneAvailable() {
+        return droneAvailable;
+    }
+
+    public void setDroneAvailable(boolean available) {
+        this.droneAvailable = available;
+    }
+
+    public boolean hasQueuedWork() {
+        return !queue.isEmpty();
+    }
+
+    public void enqueueFireEvent(Message m) throws InterruptedException {
+        if (!(m.payload instanceof FireEvent fireEvent)) {
+            System.out.println("[SCHEDULER] Ignored FIRE_EVENT with invalid payload.");
+            return;
+        }
+        queue.put(fireEvent);
+    }
+
+    public void dispatchNext() throws InterruptedException {
+        FireEvent next = queue.poll();
+        if (next == null) {
+            return;
+        }
+
+        droneAvailable = false;
+        inProgress.incrementAndGet();
+        t.send(Endpoint.DRONE, new Message(MessageType.ASSIGNMENT, next.id, next));
+        System.out.println("[SCHEDULER] Dispatched " + next.id);
+    }
+
+    public void onComplete(Message m) throws InterruptedException {
+        // forward to FireIncidentSubsystem
+        t.send(Endpoint.FIRE, m);
+        inProgress.updateAndGet(count -> Math.max(0, count - 1));
+        System.out.println("[SCHEDULER] COMPLETE " + m.correlationId);
+    }
+
+    public void onDroneArrived(Message m) {
+        System.out.println("[SCHEDULER] Drone arrived at zone for event " + m.correlationId);
+    }
+
+    public void sendNoTask() throws InterruptedException {
+        t.send(Endpoint.DRONE, new Message(MessageType.NO_TASK, "none", null));
     }
 }
