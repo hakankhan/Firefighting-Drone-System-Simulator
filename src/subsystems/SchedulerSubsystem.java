@@ -28,6 +28,132 @@ public class SchedulerSubsystem implements Runnable {
     // Single-drone bookkeeping
     private volatile boolean droneAvailable = false;
 
+    /**
+     * State Pattern interface for the Scheduler FSM.
+     * Every scheduler-state must implement how it handles incoming messages.
+     */
+    private interface SchedulerState {
+        void onEnter(SchedulerSubsystem ctx);
+        void handleMessage(SchedulerSubsystem ctx, Message m) throws InterruptedException;
+        String name();
+    }
+
+    /**
+     * DISPATCHED:
+     * - Drone has an assignment in progress.
+     * - We still accept FIRE_EVENT and queue it.
+     * - When COMPLETE arrives: return to WAITING and wait for next POLL/availability signal
+     *   before dispatching again (keeps compatibility with poll-based drone flow).
+     */
+    private class SchedulerDispatchedState implements SchedulerState {
+
+        @Override
+        public void onEnter(SchedulerSubsystem ctx) {
+            // Optional debug
+            // System.out.println("[SCHED] Enter DISPATCHED");
+            ctx.setDroneAvailable(false);
+        }
+
+        @Override
+        public void handleMessage(SchedulerSubsystem ctx, Message m) throws InterruptedException {
+            switch (m.type) {
+                case FIRE_EVENT -> ctx.enqueueFireEvent(m);
+
+                case DRONE_ARRIVED -> ctx.onDroneArrived(m);
+
+                case COMPLETE -> {
+                    ctx.onComplete(m);
+                    ctx.setDroneAvailable(true);
+                    ctx.setState(new SchedulerWaitingState());
+                }
+
+                case DRONE_AVAILABLE -> {
+                    // If drone says available while we're dispatched, accept it but be robust.
+                    ctx.setDroneAvailable(true);
+                    if (ctx.hasQueuedWork()) {
+                        ctx.dispatchNext();
+                        ctx.setState(new SchedulerDispatchedState());
+                    } else {
+                        ctx.setState(new SchedulerWaitingState());
+                    }
+                }
+
+                case POLL -> {
+                    // ignore poll while dispatched
+                    // To ensure that if drone finishes event and has agent leftover, it starts servicing next event immediately instead of going back to base first
+                }
+            }
+        }
+
+        @Override
+        public String name() {
+            return "DISPATCHED";
+        }
+    }
+
+    /**
+     * WAITING:
+     * - Either no drone available OR queue is empty (or both).
+     * - FIRE_EVENT gets queued.
+     * - POLL/DRONE_AVAILABLE can trigger dispatch if queue not empty.
+     */
+    public class SchedulerWaitingState implements SchedulerState {
+
+        @Override
+        public void onEnter(SchedulerSubsystem ctx) {
+            // Optional: debug
+            // System.out.println("[SCHED] Enter WAITING");
+        }
+
+        @Override
+        public void handleMessage(SchedulerSubsystem ctx, Message m) throws InterruptedException {
+            switch (m.type) {
+                case FIRE_EVENT -> {
+                    ctx.enqueueFireEvent(m);
+                    // If drone available, we can dispatch immediately
+                    if (ctx.isDroneAvailable() && ctx.hasQueuedWork()) {
+                        ctx.dispatchNext();
+                        ctx.setState(new SchedulerDispatchedState());
+                    }
+                }
+
+                case DRONE_AVAILABLE -> {
+                    ctx.setDroneAvailable(true);
+                    if (ctx.hasQueuedWork()) {
+                        ctx.dispatchNext();
+                        ctx.setState(new SchedulerDispatchedState());
+                    }
+                }
+
+                case COMPLETE -> {
+                    // completion can arrive even if we thought we were waiting (robustness)
+                    ctx.onComplete(m);
+                    ctx.setDroneAvailable(true);
+                }
+
+                case DRONE_ARRIVED -> {
+                    ctx.onDroneArrived(m);
+                }
+
+                case POLL -> {
+                    // Backward compat (if an old drone uses POLL). Treat as "available right now".
+                    ctx.setDroneAvailable(true);
+                    if (ctx.hasQueuedWork()) {
+                        ctx.dispatchNext();
+                        ctx.setState(new SchedulerDispatchedState());
+                    } else {
+                        ctx.sendNoTask();
+                    }
+                }
+            }
+        }
+
+        @Override
+        public String name() {
+            return "WAITING";
+        }
+    }
+
     public SchedulerSubsystem(Transport t, File zoneInput) {
         this.t = t;
         this.zoneInput = zoneInput;
