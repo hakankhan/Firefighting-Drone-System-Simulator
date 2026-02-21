@@ -8,6 +8,7 @@ import java.util.*;
 // Read fire/drone events from a CSV file and converts them into FireEvent objects
 public class IncidentCsvReader {
     // Read the CSV file and returns a list of FireEvent objects
+    private int nextEventId = 1;
     public List<FireEvent> read(File file) throws IOException {
         List<FireEvent> events = new ArrayList<>();
 
@@ -37,7 +38,7 @@ public class IncidentCsvReader {
                 Severity sev = Severity.valueOf(p[3]);
 
                 // Create and store the FireEvent
-                String id = UUID.randomUUID().toString();
+                String id = "FIRE-" + nextEventId++;
                 events.add(new FireEvent(id, time, zone, type, sev));
             }
         }
