@@ -1,16 +1,38 @@
 package subsystems;
 
+import io.ZoneCsvReader;
 import model.FireEvent;
 import model.Message;
 import model.MessageType;
+import model.Zone;
 import transport.Endpoint;
 import transport.Transport;
 
 import java.awt.*;
+import java.io.File;
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.List;
 
 public class DroneSubsystem implements Runnable {
     private static final double EPSILON = 0.0001;
     private static final long IDLE_NO_TASK_SLEEP_MS = 300L;
+    // Reads zone configuration
+    private static List<Zone> zones;
+
+    static {
+        File zoneInput = new File("data/Sample_zone_file.csv");
+        if (!(zoneInput.exists() && zoneInput.isFile())) {
+            System.out.println("[APP] Input file not found: " + zoneInput.getPath());
+        }
+        ZoneCsvReader reader = new ZoneCsvReader();
+        try {
+            zones = new ArrayList<>();
+            zones = reader.read(zoneInput);
+        } catch (IOException e) {
+            throw new RuntimeException(e);
+        }
+    }
 
     public enum DroneStatus {
         IDLE("Idle"),
@@ -191,10 +213,6 @@ public class DroneSubsystem implements Runnable {
     private volatile Point location; // Current drone location which gui can read
     private volatile Point destination; // The destination the drone is headed to
 
-    // These are the zone1 center coordinates
-    private static final double ZONE1_CENTER_X = 350.0;
-    private static final double ZONE1_CENTER_Y = 300.0;
-
     // Calculating the travel time from base to zone one in seconds
     private static final double BASE_TIME_TO_TRAVEL_ONE_ZONE_SECONDS = computeBaseTimeToTravelOneZoneSeconds();
 
@@ -292,14 +310,9 @@ public class DroneSubsystem implements Runnable {
         // If zoneId is 0, that's the base
         if (zoneId <= 0) {
             return new Point(BASE_LOCATION);
+        } else {
+            return zones.get(zoneId - 1).returnMidPoint();
         }
-
-        // Calculate the distance to zone1, then assume zones are laid out in order linearly, so just multiply that distance by zoneId to get coords
-        double stepX = ZONE1_CENTER_X - BASE_LOCATION.getX();
-        double stepY = ZONE1_CENTER_Y - BASE_LOCATION.getY();
-        int x = (int) Math.round(BASE_LOCATION.getX() + zoneId * stepX);
-        int y = (int) Math.round(BASE_LOCATION.getY() + zoneId * stepY);
-        return new Point(x, y);
     }
 
     private void refillAtBase() {
@@ -315,8 +328,9 @@ public class DroneSubsystem implements Runnable {
 
     private static double computeBaseTimeToTravelOneZoneSeconds() {
         // Divide the Euclidean distance by the drones cruise speed
-        double dx = ZONE1_CENTER_X - BASE_LOCATION.getX();
-        double dy = ZONE1_CENTER_Y - BASE_LOCATION.getY();
+        Point zone1 = zones.get(0).returnMidPoint();
+        double dx = zone1.x - BASE_LOCATION.getX();
+        double dy = zone1.y - BASE_LOCATION.getY();
         double dist = Math.sqrt(dx * dx + dy * dy);
         return dist / CRUISE_SPEED_MPS;
     }

@@ -10,6 +10,7 @@ import java.awt.*;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Objects;
 
 public class GUI {
     private int scale;
@@ -51,6 +52,12 @@ public class GUI {
             JSlider scaleSlider = new JSlider(1, 100, scale);
             JLabel scaleSliderLabel = new JLabel("Scale: " + scale);
 
+            // make the log
+            JTextArea log = new JTextArea();
+            log.setPreferredSize(new Dimension(200, 400));
+            log.setBorder(BorderFactory.createEmptyBorder(0, 5, 0, 5));
+            log.setEditable(false);
+
             // setup clock
             this.clock = new Clock(speed);
             control.add(clock);
@@ -63,7 +70,7 @@ public class GUI {
             JLabel droneStatesLabel = new JLabel("Drone State: Idle");
             control.add(activeIncidentsLabel);
             control.add(droneStatesLabel);
-
+            control.add(log);
 
             // contains the visual elements of the simulation
             renderer.setBounds(5, 5, 950, 950);
@@ -108,7 +115,12 @@ public class GUI {
             // Pull the active fires and the drone state every 200ms
             Timer uiRefreshTimer = new Timer(200, e -> {
                 if (schedSubsys != null) {
+                    String prevText = activeIncidentsLabel.getText();
                     activeIncidentsLabel.setText("Active Fires: " + schedSubsys.getActiveIncidentCount());
+                    String currText = activeIncidentsLabel.getText();
+                    if (!Objects.equals(prevText, currText)) {
+                        log.append(currText + '\n');
+                    }
                 }
 
                 DroneSubsystem firstDrone = null;
@@ -118,7 +130,12 @@ public class GUI {
                     }
                 }
                 if (firstDrone != null) {
+                    String prevText = droneStatesLabel.getText();
                     droneStatesLabel.setText("Drone State: " + firstDrone.getStatus().label());
+                    String currText = droneStatesLabel.getText();
+                    if (!Objects.equals(prevText, currText)) {
+                        log.append(currText + '\n');
+                    }
                 }
                 renderer.repaint();
             });

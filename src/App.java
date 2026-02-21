@@ -38,6 +38,7 @@ public class App {
         gui.setSchedulerSubsys(schedSubsys);
 
         List<DroneSubsystem> drones = new ArrayList<>();
+        File zoneInputDrone = new File("data/Sample_zone_file.csv");
         DroneSubsystem drone = new DroneSubsystem(t);
         drones.add(drone);
         Thread droneThread = new Thread(drone, "Drone");
