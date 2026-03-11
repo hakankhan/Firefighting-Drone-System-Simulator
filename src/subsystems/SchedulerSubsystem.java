@@ -1,9 +1,13 @@
 package subsystems;
 
 import io.ZoneCsvReader;
-import model.*;
-import transport.Endpoint;
+import model.FireEvent;
+import model.Message;
+import model.MessageType;
+import model.Zone;
+import transport.ReceivedMessage;
 import transport.Transport;
+import transport.TransportAddress;
 
 import java.io.File;
 import java.io.IOException;
@@ -15,64 +19,44 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 public class SchedulerSubsystem implements Runnable {
 
-    private final Transport t;                          // Shared transport for inter-subsystem communication
-    private final BlockingQueue<FireEvent> queue = new LinkedBlockingQueue<>(); // Pending fire events
-    private final ZoneCsvReader reader;                 // Reads zone configuration
+    private final Transport t;
+    private final BlockingQueue<FireEvent> queue = new LinkedBlockingQueue<>();
+    private final ZoneCsvReader reader;
     private final File zoneInput;
     private List<Zone> zones;
 
-    // Tracks number of active incidents (assigned but not yet completed)
-    // Used by GUI to display active work
     private final AtomicInteger inProgress = new AtomicInteger(0);
-
-    // Scheduler finite state machine (State Pattern)
     private SchedulerState state;
-
-    // Iteration 2: single-drone availability flag
-    // True → drone idle, False → drone busy
     private volatile boolean droneAvailable = false;
+    private volatile TransportAddress droneAddress;
+    private volatile TransportAddress fireAddress;
+    private volatile TransportAddress lastDroneSender;
 
-    /**
-     * State Pattern interface for Scheduler FSM.
-     * Each state defines how incoming messages are handled.
-     */
     private interface SchedulerState {
         void onEnter(SchedulerSubsystem ctx);
-        void handleMessage(SchedulerSubsystem ctx, Message m) throws InterruptedException;
+
+        void handleMessage(SchedulerSubsystem ctx, Message m) throws IOException, InterruptedException;
+
         String name();
     }
 
-    /**
-     * DISPATCHED state:
-     * - A drone currently has an assignment.
-     * - New FIRE_EVENT messages are queued.
-     * - On COMPLETE, transition back to WAITING.
-     */
     private class SchedulerDispatchedState implements SchedulerState {
 
         @Override
         public void onEnter(SchedulerSubsystem ctx) {
-            ctx.setDroneAvailable(false); // Mark drone busy
+            ctx.setDroneAvailable(false);
         }
 
         @Override
-        public void handleMessage(SchedulerSubsystem ctx, Message m) throws InterruptedException {
+        public void handleMessage(SchedulerSubsystem ctx, Message m) throws IOException, InterruptedException {
             switch (m.type) {
-
-                // New fire → queue it (cannot dispatch yet)
                 case FIRE_EVENT -> ctx.enqueueFireEvent(m);
-
-                // Informational: drone reached zone
                 case DRONE_ARRIVED -> ctx.onDroneArrived(m);
-
-                // Drone finished job
                 case COMPLETE -> {
                     ctx.onComplete(m);
                     ctx.setDroneAvailable(true);
                     ctx.setState(new SchedulerWaitingState());
                 }
-
-                // If drone signals availability again, try dispatch
                 case DRONE_AVAILABLE -> {
                     ctx.setDroneAvailable(true);
                     if (ctx.hasQueuedWork()) {
@@ -82,9 +66,9 @@ public class SchedulerSubsystem implements Runnable {
                         ctx.setState(new SchedulerWaitingState());
                     }
                 }
-
-                // POLL ignored while dispatched
-                case POLL -> { }
+                case POLL -> {
+                }
+                case ASSIGNMENT, NO_TASK -> System.out.println("[SCHEDULER] Ignored unexpected message type: " + m.type);
             }
         }
 
@@ -94,32 +78,22 @@ public class SchedulerSubsystem implements Runnable {
         }
     }
 
-    /**
-     * WAITING state:
-     * - Drone is idle OR queue is empty.
-     * - Can dispatch immediately if drone available and work exists.
-     */
     public class SchedulerWaitingState implements SchedulerState {
 
         @Override
-        public void onEnter(SchedulerSubsystem ctx) { }
+        public void onEnter(SchedulerSubsystem ctx) {
+        }
 
         @Override
-        public void handleMessage(SchedulerSubsystem ctx, Message m) throws InterruptedException {
+        public void handleMessage(SchedulerSubsystem ctx, Message m) throws IOException, InterruptedException {
             switch (m.type) {
-
-                // New fire arrives
                 case FIRE_EVENT -> {
                     ctx.enqueueFireEvent(m);
-
-                    // If drone idle → dispatch immediately
                     if (ctx.isDroneAvailable() && ctx.hasQueuedWork()) {
                         ctx.dispatchNext();
                         ctx.setState(new SchedulerDispatchedState());
                     }
                 }
-
-                // Drone signals availability
                 case DRONE_AVAILABLE -> {
                     ctx.setDroneAvailable(true);
                     if (ctx.hasQueuedWork()) {
@@ -127,16 +101,11 @@ public class SchedulerSubsystem implements Runnable {
                         ctx.setState(new SchedulerDispatchedState());
                     }
                 }
-
-                // Completion (robustness handling)
                 case COMPLETE -> {
                     ctx.onComplete(m);
                     ctx.setDroneAvailable(true);
                 }
-
                 case DRONE_ARRIVED -> ctx.onDroneArrived(m);
-
-                // Treat POLL as availability signal (backward compatibility)
                 case POLL -> {
                     ctx.setDroneAvailable(true);
                     if (ctx.hasQueuedWork()) {
@@ -146,6 +115,7 @@ public class SchedulerSubsystem implements Runnable {
                         ctx.sendNoTask();
                     }
                 }
+                case ASSIGNMENT, NO_TASK -> System.out.println("[SCHEDULER] Ignored unexpected message type: " + m.type);
             }
         }
 
@@ -160,7 +130,7 @@ public class SchedulerSubsystem implements Runnable {
         this.zoneInput = zoneInput;
         this.reader = new ZoneCsvReader();
         this.zones = new ArrayList<>();
-        this.state = new SchedulerWaitingState(); // Initial state
+        this.state = new SchedulerWaitingState();
     }
 
     @Override
@@ -169,19 +139,20 @@ public class SchedulerSubsystem implements Runnable {
             zones = reader.read(zoneInput);
             state.onEnter(this);
 
-            // Main scheduler event loop
             while (!Thread.currentThread().isInterrupted()) {
-                Message m = t.receive(Endpoint.SCHEDULER);
-                state.handleMessage(this, m);
+                ReceivedMessage received = t.receive();
+                rememberSender(received);
+                state.handleMessage(this, received.message);
             }
-        } catch (InterruptedException | IOException e) {
+        } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
+        } catch (IOException e) {
+            System.out.println("[SCHEDULER] Transport error: " + e.getMessage());
+        } finally {
+            t.close();
         }
     }
 
-    // ----------------- Context API used by states -----------------
-
-    // Change scheduler state
     public void setState(SchedulerState newState) {
         this.state = newState;
         newState.onEnter(this);
@@ -191,7 +162,6 @@ public class SchedulerSubsystem implements Runnable {
         return zones;
     }
 
-    // Active incidents = queued + currently assigned
     public int getActiveIncidentCount() {
         return queue.size() + inProgress.get();
     }
@@ -208,58 +178,70 @@ public class SchedulerSubsystem implements Runnable {
         return !queue.isEmpty();
     }
 
-    // Add new fire event to queue
     public void enqueueFireEvent(Message m) throws InterruptedException {
-        if (!(m.payload instanceof FireEvent fireEvent)) {
+        FireEvent fireEvent = m.fireEvent;
+        if (fireEvent == null) {
             System.out.println("[SCHEDULER] Ignored FIRE_EVENT with invalid payload.");
             return;
         }
         queue.put(fireEvent);
     }
 
-    /**
-     * Dispatch next fire event.
-     * Uses explicit decision method (Iteration 2 minimal scheduling logic).
-     */
-    public void dispatchNext() throws InterruptedException {
-        FireEvent next = queue.peek();     // DON'T remove yet
+    public void dispatchNext() throws IOException {
+        FireEvent next = queue.peek();
         if (next == null) return;
 
-        Endpoint chosen = chooseDroneFor(next);
-        if (chosen == null) return;        // no drone available, keep it queued
+        TransportAddress chosen = chooseDroneFor(next);
+        if (chosen == null) {
+            System.out.println("[SCHEDULER] Cannot dispatch " + next.id + ": no known drone address.");
+            return;
+        }
 
-        queue.poll();                      // now remove since we're dispatching
+        queue.poll();
         droneAvailable = false;
         inProgress.incrementAndGet();
 
-        t.send(chosen, new Message(MessageType.ASSIGNMENT, next.id, next));
-        System.out.println("[SCHEDULER] Dispatched " + next.id);
+        t.send(chosen, new Message(MessageType.ASSIGNMENT, next.id, "SCHEDULER", next));
+        System.out.println("[SCHEDULER] Dispatched " + next.id + " to " + chosen);
     }
 
-    // Handle completion and notify FireIncident subsystem
-    public void onComplete(Message m) throws InterruptedException {
-        t.send(Endpoint.FIRE, m);
+    public void onComplete(Message m) throws IOException {
+        if (fireAddress == null) {
+            System.out.println("[SCHEDULER] COMPLETE " + m.correlationId + " received but fire address is unknown.");
+        } else {
+            t.send(fireAddress, new Message(MessageType.COMPLETE, m.correlationId, "SCHEDULER", m.fireEvent));
+        }
         inProgress.updateAndGet(count -> Math.max(0, count - 1));
         System.out.println("[SCHEDULER] COMPLETE " + m.correlationId);
     }
 
-    // Informational logging
     public void onDroneArrived(Message m) {
         System.out.println("[SCHEDULER] Drone arrived at zone for event " + m.correlationId);
     }
 
-    // Inform drone no task available
-    public void sendNoTask() throws InterruptedException {
-        t.send(Endpoint.DRONE, new Message(MessageType.NO_TASK, "none", null));
+    public void sendNoTask() throws IOException {
+        TransportAddress replyTarget = lastDroneSender != null ? lastDroneSender : droneAddress;
+        if (replyTarget == null) {
+            System.out.println("[SCHEDULER] Cannot send NO_TASK: no known drone address.");
+            return;
+        }
+        t.send(replyTarget, new Message(MessageType.NO_TASK, "none", "SCHEDULER", null));
     }
 
-    /**
-     * Iteration 2 scheduling logic:
-     * Decide which drone handles this fire.
-     * Currently trivial (only one drone).
-     * Iteration 3 will replace this with multi-drone selection logic.
-     */
-    private Endpoint chooseDroneFor(FireEvent e) {
-        return droneAvailable ? Endpoint.DRONE : null;
+    private void rememberSender(ReceivedMessage received) {
+        MessageType type = received.message.type;
+        switch (type) {
+            case FIRE_EVENT -> fireAddress = received.sender;
+            case POLL, DRONE_AVAILABLE, DRONE_ARRIVED, COMPLETE -> {
+                droneAddress = received.sender;
+                lastDroneSender = received.sender;
+            }
+            case ASSIGNMENT, NO_TASK -> {
+            }
+        }
+    }
+
+    private TransportAddress chooseDroneFor(FireEvent e) {
+        return droneAvailable ? droneAddress : null;
     }
 }
