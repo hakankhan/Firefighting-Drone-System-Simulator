@@ -1,5 +1,6 @@
 package subsystems;
 
+import gui.GUI;
 import io.ZoneCsvReader;
 import model.FireEvent;
 import model.Message;
@@ -8,6 +9,8 @@ import model.Zone;
 import transport.ReceivedMessage;
 import transport.Transport;
 import transport.TransportAddress;
+import transport.UdpConfig;
+import transport.UdpTransport;
 
 import java.io.File;
 import java.io.IOException;
@@ -18,6 +21,7 @@ import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.atomic.AtomicInteger;
 
 public class SchedulerSubsystem implements Runnable {
+    private static final File DEFAULT_ZONE_INPUT = new File("data/Sample_zone_file.csv");
 
     private final Transport t;
     private final BlockingQueue<FireEvent> queue = new LinkedBlockingQueue<>();
@@ -243,5 +247,29 @@ public class SchedulerSubsystem implements Runnable {
 
     private TransportAddress chooseDroneFor(FireEvent e) {
         return droneAvailable ? droneAddress : null;
+    }
+
+    public static void main(String[] args) {
+        if (!(DEFAULT_ZONE_INPUT.exists() && DEFAULT_ZONE_INPUT.isFile())) {
+            System.out.println("[SCHEDULER] Input file not found: " + DEFAULT_ZONE_INPUT.getPath());
+            return;
+        }
+
+        try {
+            Transport transport = new UdpTransport(UdpConfig.SCHEDULER_PORT);
+            GUI gui = new GUI();
+            SchedulerSubsystem schedulerSubsystem = new SchedulerSubsystem(transport, DEFAULT_ZONE_INPUT);
+            Thread schedulerThread = new Thread(schedulerSubsystem, "Scheduler");
+            schedulerThread.start();
+            gui.setSchedulerSubsys(schedulerSubsystem);
+
+            System.out.println("[SCHEDULER] Listening on UDP port " + UdpConfig.SCHEDULER_PORT);
+
+            schedulerThread.join();
+        } catch (IOException e) {
+            System.out.println("[SCHEDULER] Failed to start scheduler transport: " + e.getMessage());
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
     }
 }
