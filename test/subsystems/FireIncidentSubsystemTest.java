@@ -6,23 +6,152 @@ import model.MessageType;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInfo;
-import transport.Endpoint;
-import transport.InMemoryTransport;
-import transport.Transport;
+import transport.MessageCodec;
+import transport.ReceivedMessage;
+import transport.TransportAddress;
+import transport.UdpTransport;
 
 import java.io.File;
 import java.io.FileWriter;
+import java.net.DatagramSocket;
+import java.net.InetAddress;
 
 import static org.junit.jupiter.api.Assertions.*;
 
 public class FireIncidentSubsystemTest {
+    private static final int SOCKET_TIMEOUT_MS = 1000;
 
     @Test
-    public void testFireIncidentSubsystemSendsAndReceivesMessages() throws Exception {
-        // Transport class which will be shared between the test and the FireIncidentSubsystem object
-        Transport transport = new InMemoryTransport();
+    public void fireSubsystem_sendsFirstIncidentAsFireEvent() throws Exception {
+        DatagramSocket schedulerSocket = new DatagramSocket(0);
+        DatagramSocket fireSocket = new DatagramSocket(0);
 
-        // Create a temporary CSV file for this test, delete it once test completes
+        try {
+            schedulerSocket.setSoTimeout(SOCKET_TIMEOUT_MS);
+            fireSocket.setSoTimeout(SOCKET_TIMEOUT_MS);
+
+            UdpTransport schedulerTransport = new UdpTransport(schedulerSocket, new MessageCodec());
+            UdpTransport fireTransport = new UdpTransport(fireSocket, new MessageCodec());
+            TransportAddress schedulerAddress = addressFor(schedulerSocket);
+            TransportAddress fireAddress = addressFor(fireSocket);
+            File incidentsFile = makeIncidentsFile();
+
+            FireIncidentSubsystem fireSubsystem = new FireIncidentSubsystem(
+                    fireTransport,
+                    new IncidentCsvReader(),
+                    incidentsFile,
+                    schedulerAddress
+            );
+            Thread fireThread = new Thread(fireSubsystem, "FireIncidentSubsystemTest");
+            fireThread.start();
+
+            ReceivedMessage first = schedulerTransport.receive();
+
+            assertEquals(MessageType.FIRE_EVENT, first.message.type);
+            assertNotNull(first.message.fireEvent);
+            assertEquals(1, first.message.fireEvent.zoneId);
+
+            finishFireSubsystem(schedulerTransport, fireAddress, first.message);
+            stopThread(fireThread);
+        } finally {
+            schedulerSocket.close();
+            fireSocket.close();
+        }
+    }
+
+    @Test
+    public void fireSubsystem_sendsSecondIncidentAsFireEvent() throws Exception {
+        DatagramSocket schedulerSocket = new DatagramSocket(0);
+        DatagramSocket fireSocket = new DatagramSocket(0);
+
+        try {
+            schedulerSocket.setSoTimeout(SOCKET_TIMEOUT_MS);
+            fireSocket.setSoTimeout(SOCKET_TIMEOUT_MS);
+
+            UdpTransport schedulerTransport = new UdpTransport(schedulerSocket, new MessageCodec());
+            UdpTransport fireTransport = new UdpTransport(fireSocket, new MessageCodec());
+            TransportAddress schedulerAddress = addressFor(schedulerSocket);
+            TransportAddress fireAddress = addressFor(fireSocket);
+            File incidentsFile = makeIncidentsFile();
+
+            FireIncidentSubsystem fireSubsystem = new FireIncidentSubsystem(
+                    fireTransport,
+                    new IncidentCsvReader(),
+                    incidentsFile,
+                    schedulerAddress
+            );
+            Thread fireThread = new Thread(fireSubsystem, "FireIncidentSubsystemTest");
+            fireThread.start();
+
+            Message first = schedulerTransport.receive().message;
+            ReceivedMessage second = schedulerTransport.receive();
+
+            assertEquals(MessageType.FIRE_EVENT, second.message.type);
+            assertNotNull(second.message.fireEvent);
+            assertEquals(2, second.message.fireEvent.zoneId);
+
+            schedulerTransport.send(fireAddress,
+                    new Message(MessageType.COMPLETE, first.correlationId, "SCHEDULER", first.fireEvent));
+            schedulerTransport.send(fireAddress,
+                    new Message(MessageType.COMPLETE, second.message.correlationId, "SCHEDULER", second.message.fireEvent));
+
+            stopThread(fireThread);
+        } finally {
+            schedulerSocket.close();
+            fireSocket.close();
+        }
+    }
+
+    @Test
+    public void fireSubsystem_terminatesAfterAllMatchingCompletes() throws Exception {
+        DatagramSocket schedulerSocket = new DatagramSocket(0);
+        DatagramSocket fireSocket = new DatagramSocket(0);
+
+        try {
+            schedulerSocket.setSoTimeout(SOCKET_TIMEOUT_MS);
+            fireSocket.setSoTimeout(SOCKET_TIMEOUT_MS);
+
+            UdpTransport schedulerTransport = new UdpTransport(schedulerSocket, new MessageCodec());
+            UdpTransport fireTransport = new UdpTransport(fireSocket, new MessageCodec());
+            TransportAddress schedulerAddress = addressFor(schedulerSocket);
+            TransportAddress fireAddress = addressFor(fireSocket);
+            File incidentsFile = makeIncidentsFile();
+
+            FireIncidentSubsystem fireSubsystem = new FireIncidentSubsystem(
+                    fireTransport,
+                    new IncidentCsvReader(),
+                    incidentsFile,
+                    schedulerAddress
+            );
+            Thread fireThread = new Thread(fireSubsystem, "FireIncidentSubsystemTest");
+            fireThread.start();
+
+            Message first = schedulerTransport.receive().message;
+            Message second = schedulerTransport.receive().message;
+
+            schedulerTransport.send(fireAddress,
+                    new Message(MessageType.COMPLETE, first.correlationId, "SCHEDULER", first.fireEvent));
+            schedulerTransport.send(fireAddress,
+                    new Message(MessageType.COMPLETE, second.correlationId, "SCHEDULER", second.fireEvent));
+
+            fireThread.join(1000);
+            assertFalse(fireThread.isAlive(), "Fire subsystem thread should terminate");
+        } finally {
+            schedulerSocket.close();
+            fireSocket.close();
+        }
+    }
+
+    private void finishFireSubsystem(UdpTransport schedulerTransport, TransportAddress fireAddress, Message firstMessage)
+            throws Exception {
+        Message second = schedulerTransport.receive().message;
+        schedulerTransport.send(fireAddress,
+                new Message(MessageType.COMPLETE, firstMessage.correlationId, "SCHEDULER", firstMessage.fireEvent));
+        schedulerTransport.send(fireAddress,
+                new Message(MessageType.COMPLETE, second.correlationId, "SCHEDULER", second.fireEvent));
+    }
+
+    private File makeIncidentsFile() throws Exception {
         File tempFile = File.createTempFile("fire_test", ".csv");
         tempFile.deleteOnExit();
         try (FileWriter writer = new FileWriter(tempFile)) {
@@ -30,28 +159,16 @@ public class FireIncidentSubsystemTest {
             writer.write("14:03:15,1,FIRE_DETECTED,Low\n");
             writer.write("14:10:00,2,DRONE_REQUEST,Moderate\n");
         }
+        return tempFile;
+    }
 
-        // Create an instance of FireIncidentSubsystem and create/start the thread
-        FireIncidentSubsystem fireSubsystem =
-                new FireIncidentSubsystem(transport, new IncidentCsvReader(), tempFile);
+    private TransportAddress addressFor(DatagramSocket socket) throws Exception {
+        return new TransportAddress(InetAddress.getByName("127.0.0.1"), socket.getLocalPort());
+    }
 
-        Thread fireThread = new Thread(fireSubsystem);
-        fireThread.start();
-
-        // This test will act as the scheduler, receiving FIRE_EVENT messages
-        Message m1 = transport.receive(Endpoint.SCHEDULER);
-        assertEquals(MessageType.FIRE_EVENT, m1.type);
-
-        Message m2 = transport.receive(Endpoint.SCHEDULER);
-        assertEquals(MessageType.FIRE_EVENT, m2.type);
-
-        // Send the COMPLETE messages back to the Fire subsystem
-        transport.send(Endpoint.FIRE, new Message(MessageType.COMPLETE, m1.correlationId, m1.payload));
-        transport.send(Endpoint.FIRE, new Message(MessageType.COMPLETE, m2.correlationId, m2.payload));
-
-        // The Fire subsystem thread should terminate once all the fire events in the input file have been completed
-        fireThread.join(1000);
-        assertFalse(fireThread.isAlive(), "FireIncidentSubsystem thread should have terminated");
+    private void stopThread(Thread thread) throws Exception {
+        thread.join(1000);
+        assertFalse(thread.isAlive(), "Thread should terminate");
     }
 
     @AfterEach
@@ -59,4 +176,3 @@ public class FireIncidentSubsystemTest {
         System.out.println("[TEST PASSED] " + info.getDisplayName());
     }
 }
-
