@@ -1,10 +1,13 @@
 package subsystems;
 
 import io.ZoneCsvReader;
+import model.DroneOperationState;
+import model.DroneStatusReport;
 import model.FireEvent;
 import model.Message;
 import model.MessageType;
 import model.Zone;
+import transport.MessageCodec;
 import transport.ReceivedMessage;
 import transport.Transport;
 import transport.TransportAddress;
@@ -14,14 +17,15 @@ import transport.UdpTransport;
 import java.awt.*;
 import java.io.File;
 import java.io.IOException;
+import java.net.DatagramSocket;
 import java.net.InetAddress;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.LinkedBlockingQueue;
 
 public class DroneSubsystem implements Runnable {
-    private static final String DEFAULT_DRONE_ID = "DRONE-1";
     private static final double EPSILON = 0.0001;
-    private static final long IDLE_NO_TASK_SLEEP_MS = 300L;
     private static final int BASE_ZONE_ID = 0;
     private static final Point BASE_LOCATION = new Point(50, 50);
     private static final double CAPACITY_LITRES = 11.69;
@@ -31,20 +35,26 @@ public class DroneSubsystem implements Runnable {
     private static final File DEFAULT_ZONE_INPUT = new File("data/Sample_zone_file.csv");
 
     public enum DroneStatus {
-        IDLE("Idle"),
-        EN_ROUTE("En Route"),
-        DROPPING_AGENT("Dropping Agent"),
-        RETURNING_TO_BASE("Returning To Base"),
-        REFILLING("Refilling");
+        IDLE("Idle", DroneOperationState.IDLE),
+        EN_ROUTE("En Route", DroneOperationState.EN_ROUTE),
+        DROPPING_AGENT("Dropping Agent", DroneOperationState.DROPPING_AGENT),
+        RETURNING_TO_BASE("Returning To Base", DroneOperationState.RETURNING_TO_BASE),
+        REFILLING("Refilling", DroneOperationState.REFILLING);
 
         private final String label;
+        private final DroneOperationState operationState;
 
-        DroneStatus(String label) {
+        DroneStatus(String label, DroneOperationState operationState) {
             this.label = label;
+            this.operationState = operationState;
         }
 
         public String label() {
             return label;
+        }
+
+        public DroneOperationState operationState() {
+            return operationState;
         }
     }
 
@@ -57,12 +67,18 @@ public class DroneSubsystem implements Runnable {
     private static class IdleState implements DroneState {
         @Override
         public DroneState step(DroneSubsystem drone) throws IOException, InterruptedException {
-            FireEvent assignment = drone.pollSchedulerForAssignment(true);
-            if (assignment == null) {
+            Message command = drone.takeNextSchedulerCommand();
+            if (command.type != MessageType.ASSIGNMENT && command.type != MessageType.REROUTE) {
+                System.out.println("[DRONE " + drone.droneId + "] Ignored message type: " + command.type);
                 return this;
             }
 
-            drone.startEvent(assignment);
+            if (command.fireEvent == null) {
+                System.out.println("[DRONE " + drone.droneId + "] Received " + command.type + " with invalid fire event.");
+                return this;
+            }
+
+            drone.startEvent(command.fireEvent, command.type);
             return new EnRouteState();
         }
 
@@ -75,17 +91,27 @@ public class DroneSubsystem implements Runnable {
     private static class EnRouteState implements DroneState {
         @Override
         public DroneState step(DroneSubsystem drone) throws IOException, InterruptedException {
+            if (drone.activeEvent == null) {
+                return new IdleState();
+            }
+
+            drone.applyPendingRouteCommands();
             int destinationZone = sanitizeZoneId(drone.activeEvent.zoneId);
-            double travelSeconds = drone.travelTimeSecondsBetweenZones(drone.currentZoneId, destinationZone);
 
-            System.out.printf("[DRONE %s] Traveling Zone %d -> Zone %d (%.2fs)%n",
-                    drone.droneId, drone.currentZoneId, destinationZone, travelSeconds);
+            while (drone.currentZoneId != destinationZone) {
+                drone.applyPendingRouteCommands();
+                destinationZone = sanitizeZoneId(drone.activeEvent.zoneId);
+                if (drone.currentZoneId == destinationZone) {
+                    break;
+                }
 
-            drone.destination = drone.zonePoint(destinationZone);
-            drone.sleepSeconds(travelSeconds);
+                int nextZone = drone.currentZoneId + Integer.signum(destinationZone - drone.currentZoneId);
+                drone.travelToAdjacentZone(nextZone);
+            }
 
-            drone.currentZoneId = destinationZone;
-            drone.location = drone.destination;
+            if (drone.activeEvent == null) {
+                return new IdleState();
+            }
 
             drone.t.send(drone.schedulerAddress,
                     new Message(MessageType.DRONE_ARRIVED, drone.activeEvent.id, drone.droneId, drone.activeEvent));
@@ -102,6 +128,10 @@ public class DroneSubsystem implements Runnable {
     private static class DroppingAgentState implements DroneState {
         @Override
         public DroneState step(DroneSubsystem drone) throws IOException, InterruptedException {
+            if (drone.activeEvent == null) {
+                return new IdleState();
+            }
+
             double drop = Math.min(drone.remainingLitresForEvent, drone.currentLitres);
             double dropSeconds = NOZZLE_OPEN_SECONDS + (drop / DROP_RATE_LPS);
 
@@ -116,19 +146,19 @@ public class DroneSubsystem implements Runnable {
                 return new ReturningToBaseState(new RefillAtBaseState(new EnRouteState()));
             }
 
+            FireEvent completedEvent = drone.activeEvent;
+            drone.completedCount++;
             drone.t.send(drone.schedulerAddress,
-                    new Message(MessageType.COMPLETE, drone.activeEvent.id, drone.droneId, drone.activeEvent));
-            System.out.println("[DRONE " + drone.droneId + "] Sent COMPLETE for event " + drone.activeEvent.id);
-
-            if (drone.currentLitres > EPSILON) {
-                FireEvent nextAssignment = drone.pollSchedulerForAssignment(false);
-                if (nextAssignment != null) {
-                    drone.startEvent(nextAssignment);
-                    return new EnRouteState();
-                }
-            }
+                    new Message(MessageType.COMPLETE, completedEvent.id, drone.droneId, completedEvent));
+            System.out.println("[DRONE " + drone.droneId + "] Sent COMPLETE for event " + completedEvent.id);
 
             drone.activeEvent = null;
+            drone.remainingLitresForEvent = 0.0;
+
+            if (drone.currentLitres > EPSILON) {
+                return new IdleState();
+            }
+
             return new ReturningToBaseState(new RefillAtBaseState(new IdleState()));
         }
 
@@ -146,16 +176,11 @@ public class DroneSubsystem implements Runnable {
         }
 
         @Override
-        public DroneState step(DroneSubsystem drone) throws InterruptedException {
-            double travelSeconds = drone.travelTimeSecondsBetweenZones(drone.currentZoneId, BASE_ZONE_ID);
-            System.out.printf("[DRONE %s] Returning Zone %d -> BASE (%.2fs)%n",
-                    drone.droneId, drone.currentZoneId, travelSeconds);
-
-            drone.destination = drone.zonePoint(BASE_ZONE_ID);
-            drone.sleepSeconds(travelSeconds);
-
-            drone.currentZoneId = BASE_ZONE_ID;
-            drone.location = drone.destination;
+        public DroneState step(DroneSubsystem drone) throws IOException, InterruptedException {
+            while (drone.currentZoneId != BASE_ZONE_ID) {
+                int nextZone = drone.currentZoneId + Integer.signum(BASE_ZONE_ID - drone.currentZoneId);
+                drone.travelToAdjacentZone(nextZone);
+            }
             return next;
         }
 
@@ -173,8 +198,9 @@ public class DroneSubsystem implements Runnable {
         }
 
         @Override
-        public DroneState step(DroneSubsystem drone) {
+        public DroneState step(DroneSubsystem drone) throws IOException {
             drone.refillAtBase();
+            drone.sendStatusReport();
             return next;
         }
 
@@ -190,16 +216,20 @@ public class DroneSubsystem implements Runnable {
     private final double simulationTimeScale;
     private final List<Zone> zones;
     private final double baseTimeToTravelOneZoneSeconds;
+    private final BlockingQueue<Message> schedulerCommands = new LinkedBlockingQueue<>();
+    private final Object speedLock = new Object();
     private volatile Point location;
     private volatile Point destination;
+    private volatile DroneStatus status = DroneStatus.IDLE;
+    private volatile int simulationSpeed = 1;
+    private volatile boolean running = true;
+    private Thread commandListenerThread;
     private double currentLitres = CAPACITY_LITRES;
     private double remainingLitresForEvent;
     private FireEvent activeEvent;
     private int currentZoneId = BASE_ZONE_ID;
+    private int completedCount;
     private DroneState state = new IdleState();
-    private volatile DroneStatus status = DroneStatus.IDLE;
-    private volatile int simulationSpeed = 1;
-    private final Object speedLock = new Object();
 
     public DroneSubsystem(Transport t) throws IOException {
         this(t, DEFAULT_ZONE_INPUT, null, "DRONE", 1.0);
@@ -229,10 +259,24 @@ public class DroneSubsystem implements Runnable {
     @Override
     public void run() {
         try {
+            if (schedulerAddress == null) {
+                throw new IOException("Scheduler address not configured for drone " + droneId);
+            }
+
+            startCommandListener();
+            sendStatusReport();
+
             while (!Thread.currentThread().isInterrupted()) {
-                status = state.status();
-                state = state.step(this);
-                status = state.status();
+                DroneState previousState = state;
+                DroneState nextState = state.step(this);
+                state = nextState;
+                DroneStatus newStatus = nextState.status();
+                boolean stateChanged = previousState.status() != newStatus;
+                status = newStatus;
+
+                if (stateChanged) {
+                    sendStatusReport();
+                }
             }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
@@ -240,7 +284,7 @@ public class DroneSubsystem implements Runnable {
         } catch (IOException e) {
             System.out.println("[DRONE " + droneId + "] Transport error: " + e.getMessage());
         } finally {
-            t.close();
+            shutdown();
         }
     }
 
@@ -254,48 +298,100 @@ public class DroneSubsystem implements Runnable {
         }
     }
 
-    private FireEvent pollSchedulerForAssignment(boolean sleepOnNoTask) throws IOException, InterruptedException {
-        if (schedulerAddress == null) {
-            throw new IOException("Scheduler address not configured for drone " + droneId);
-        }
+    private void startCommandListener() {
+        commandListenerThread = new Thread(() -> {
+            while (running && !Thread.currentThread().isInterrupted()) {
+                try {
+                    ReceivedMessage received = t.receive();
+                    if (!received.sender.equals(schedulerAddress)) {
+                        System.out.println("[DRONE " + droneId + "] Ignored packet from unexpected sender " + received.sender);
+                        continue;
+                    }
 
-        t.send(schedulerAddress, new Message(MessageType.POLL, "poll", droneId, null));
-
-        while (!Thread.currentThread().isInterrupted()) {
-            ReceivedMessage received = t.receive();
-            if (!received.sender.equals(schedulerAddress)) {
-                System.out.println("[DRONE " + droneId + "] Ignored packet from unexpected sender " + received.sender);
-                continue;
-            }
-
-            Message reply = received.message;
-            if (reply.type == MessageType.NO_TASK) {
-                if (sleepOnNoTask) {
-                    Thread.sleep(IDLE_NO_TASK_SLEEP_MS);
+                    Message message = received.message;
+                    if (message.type == MessageType.ASSIGNMENT || message.type == MessageType.REROUTE) {
+                        schedulerCommands.put(message);
+                    } else {
+                        System.out.println("[DRONE " + droneId + "] Ignored message type: " + message.type);
+                    }
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                } catch (IOException e) {
+                    if (running) {
+                        System.out.println("[DRONE " + droneId + "] Command listener error: " + e.getMessage());
+                    }
+                    break;
                 }
-                return null;
             }
-
-            if (reply.type != MessageType.ASSIGNMENT) {
-                System.out.println("[DRONE " + droneId + "] Ignored message type: " + reply.type);
-                continue;
-            }
-
-            if (reply.fireEvent == null) {
-                System.out.println("[DRONE " + droneId + "] Received ASSIGNMENT with invalid fire event.");
-                return null;
-            }
-            return reply.fireEvent;
-        }
-
-        return null;
+        }, droneId + "-listener");
+        commandListenerThread.setDaemon(true);
+        commandListenerThread.start();
     }
 
-    private void startEvent(FireEvent event) {
-        activeEvent = event;
-        remainingLitresForEvent = event.severity.litres;
-        System.out.println("[DRONE " + droneId + "] Received ASSIGNMENT: " + event);
+    private Message takeNextSchedulerCommand() throws InterruptedException {
+        return schedulerCommands.take();
+    }
+
+    private void applyPendingRouteCommands() throws IOException {
+        Message latestReroute = null;
+        Message next;
+        while ((next = schedulerCommands.poll()) != null) {
+            if (next.type == MessageType.REROUTE || next.type == MessageType.ASSIGNMENT) {
+                latestReroute = next;
+            }
+        }
+
+        if (latestReroute != null && latestReroute.fireEvent != null) {
+            startEvent(latestReroute.fireEvent, latestReroute.type);
+            sendStatusReport();
+        }
+    }
+
+    private void startEvent(FireEvent event, MessageType messageType) {
+        FireEvent previousEvent = this.activeEvent;
+        this.activeEvent = event;
+        this.remainingLitresForEvent = event.severity.litres;
+
+        if (messageType == MessageType.REROUTE && previousEvent != null) {
+            System.out.println("[DRONE " + droneId + "] Rerouted from " + previousEvent.id + " to " + event.id);
+        } else {
+            System.out.println("[DRONE " + droneId + "] Received ASSIGNMENT: " + event);
+        }
+
         System.out.printf("[DRONE %s] Event %s requires %.2fL of agent%n", droneId, event.id, remainingLitresForEvent);
+    }
+
+    private void travelToAdjacentZone(int nextZone) throws IOException, InterruptedException {
+        System.out.printf("[DRONE %s] Traveling Zone %d -> Zone %d (%.2fs)%n",
+                droneId, currentZoneId, nextZone, baseTimeToTravelOneZoneSeconds);
+
+        destination = zonePoint(nextZone);
+        sleepSeconds(baseTimeToTravelOneZoneSeconds);
+        currentZoneId = nextZone;
+        location = destination;
+        sendStatusReport();
+    }
+
+    private void refillAtBase() {
+        currentLitres = CAPACITY_LITRES;
+        System.out.printf("[DRONE %s] Refilled at BASE to %.2fL%n", droneId, currentLitres);
+    }
+
+    private void sendStatusReport() throws IOException {
+        DroneStatusReport report = new DroneStatusReport(
+                droneId,
+                status.operationState(),
+                currentZoneId,
+                currentTargetZoneId(),
+                activeEvent == null ? null : activeEvent.id,
+                activeEvent == null ? null : activeEvent.severity,
+                completedCount
+        );
+        t.send(schedulerAddress, new Message(MessageType.DRONE_STATUS, droneId, droneId, report));
+    }
+
+    private int currentTargetZoneId() {
+        return activeEvent == null ? currentZoneId : sanitizeZoneId(activeEvent.zoneId);
     }
 
     private static int sanitizeZoneId(int zoneId) {
@@ -307,17 +403,6 @@ public class DroneSubsystem implements Runnable {
             return new Point(BASE_LOCATION);
         }
         return zones.get(zoneId - 1).returnMidPoint();
-    }
-
-    private void refillAtBase() {
-        currentLitres = CAPACITY_LITRES;
-        System.out.printf("[DRONE %s] Refilled at BASE to %.2fL%n", droneId, currentLitres);
-    }
-
-    private double travelTimeSecondsBetweenZones(int fromZoneId, int toZoneId) {
-        int from = sanitizeZoneId(fromZoneId);
-        int to = sanitizeZoneId(toZoneId);
-        return Math.abs(to - from) * baseTimeToTravelOneZoneSeconds;
     }
 
     private double computeBaseTimeToTravelOneZoneSeconds() {
@@ -361,6 +446,14 @@ public class DroneSubsystem implements Runnable {
         return new ArrayList<>(loaded);
     }
 
+    private void shutdown() {
+        running = false;
+        if (commandListenerThread != null) {
+            commandListenerThread.interrupt();
+        }
+        t.close();
+    }
+
     public Point getLocation() {
         return new Point(location);
     }
@@ -381,18 +474,20 @@ public class DroneSubsystem implements Runnable {
         try {
             InetAddress schedulerHost = InetAddress.getByName(UdpConfig.DEFAULT_HOST);
             TransportAddress schedulerAddress = new TransportAddress(schedulerHost, UdpConfig.SCHEDULER_PORT);
-            UdpTransport transport = new UdpTransport(UdpConfig.DRONE_PORT);
+            DatagramSocket socket = new DatagramSocket(0);
+            String droneId = "DRONE-" + socket.getLocalPort();
+            UdpTransport transport = new UdpTransport(socket, new MessageCodec());
             DroneSubsystem droneSubsystem = new DroneSubsystem(
                     transport,
                     DEFAULT_ZONE_INPUT,
                     schedulerAddress,
-                    DEFAULT_DRONE_ID
+                    droneId
             );
 
-            Thread droneThread = new Thread(droneSubsystem, DEFAULT_DRONE_ID);
+            Thread droneThread = new Thread(droneSubsystem, droneId);
             droneThread.start();
 
-            System.out.println("[DRONE-MAIN] " + DEFAULT_DRONE_ID + " listening on UDP port " + UdpConfig.DRONE_PORT
+            System.out.println("[DRONE-MAIN] " + droneId + " listening on UDP port " + socket.getLocalPort()
                     + " and targeting scheduler " + schedulerAddress);
 
             droneThread.join();

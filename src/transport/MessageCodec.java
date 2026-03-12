@@ -1,5 +1,7 @@
 package transport;
 
+import model.DroneOperationState;
+import model.DroneStatusReport;
 import model.EventType;
 import model.FireEvent;
 import model.Message;
@@ -7,43 +9,112 @@ import model.MessageType;
 import model.Severity;
 
 public class MessageCodec {
+    private static final String PAYLOAD_NONE = "NONE";
+    private static final String PAYLOAD_FIRE_EVENT = "FIRE_EVENT";
+    private static final String PAYLOAD_DRONE_STATUS = "DRONE_STATUS";
+    private static final String NULL_VALUE = "null";
 
     public String encode(Message message) {
         if (message.fireEvent == null) {
-            return message.type + "|" + message.correlationId + "|" + message.senderId + "|null";
+            if (message.droneStatus == null) {
+                return message.type + "|" + message.correlationId + "|" + message.senderId + "|" + PAYLOAD_NONE;
+            }
+
+            DroneStatusReport s = message.droneStatus;
+            return message.type + "|" + message.correlationId + "|" + message.senderId + "|" + PAYLOAD_DRONE_STATUS
+                    + "|" + s.droneId + "|" + s.state + "|" + s.currentZoneId + "|" + s.targetZoneId + "|"
+                    + encodeNullable(s.currentAssignmentId) + "|"
+                    + encodeNullable(s.currentAssignmentSeverity == null ? null : s.currentAssignmentSeverity.name())
+                    + "|" + s.completedCount;
         }
 
         FireEvent e = message.fireEvent;
-        return message.type + "|" + message.correlationId + "|" + message.senderId + "|"
+        return message.type + "|" + message.correlationId + "|" + message.senderId + "|" + PAYLOAD_FIRE_EVENT + "|"
                 + e.id + "|" + e.time + "|" + e.zoneId + "|" + e.type + "|" + e.severity;
     }
 
     public Message decode(String data) {
         String[] fields = data.split("\\|");
 
-        if (fields.length != 4 && fields.length != 8) {
-            throw new IllegalArgumentException("Invalid message format: expected 4 or 8 fields, got " + fields.length);
+        if (fields.length == 4 && NULL_VALUE.equals(fields[3])) {
+            MessageType messageType = MessageType.valueOf(fields[0]);
+            String correlationId = fields[1];
+            String senderId = fields[2];
+            return new Message(messageType, correlationId, senderId, (FireEvent) null);
+        }
+
+        if (fields.length == 8) {
+            MessageType messageType = MessageType.valueOf(fields[0]);
+            String correlationId = fields[1];
+            String senderId = fields[2];
+            FireEvent fireEvent = new FireEvent(
+                    fields[3],
+                    fields[4],
+                    Integer.parseInt(fields[5]),
+                    EventType.valueOf(fields[6]),
+                    Severity.valueOf(fields[7])
+            );
+            return new Message(messageType, correlationId, senderId, fireEvent);
+        }
+
+        if (fields.length < 4) {
+            throw new IllegalArgumentException("Invalid message format: expected at least 4 fields, got " + fields.length);
         }
 
         MessageType messageType = MessageType.valueOf(fields[0]);
         String correlationId = fields[1];
         String senderId = fields[2];
+        String payloadType = fields[3];
 
-        if (fields.length == 4) {
-            if (!fields[3].equals("null")) {
-                throw new IllegalArgumentException("Invalid 4-field message: last field must be 'null'");
+        switch (payloadType) {
+            case PAYLOAD_NONE -> {
+                if (fields.length != 4) {
+                    throw new IllegalArgumentException("Invalid NONE payload message length: " + fields.length);
+                }
+                return new Message(messageType, correlationId, senderId, (FireEvent) null);
             }
-            return new Message(messageType, correlationId, senderId, null);
+            case PAYLOAD_FIRE_EVENT -> {
+                if (fields.length != 9) {
+                    throw new IllegalArgumentException("Invalid FIRE_EVENT payload message length: " + fields.length);
+                }
+                FireEvent fireEvent = new FireEvent(
+                        fields[4],
+                        fields[5],
+                        Integer.parseInt(fields[6]),
+                        EventType.valueOf(fields[7]),
+                        Severity.valueOf(fields[8])
+                );
+                return new Message(messageType, correlationId, senderId, fireEvent);
+            }
+            case PAYLOAD_DRONE_STATUS -> {
+                if (fields.length != 11) {
+                    throw new IllegalArgumentException("Invalid DRONE_STATUS payload message length: " + fields.length);
+                }
+                DroneStatusReport droneStatus = new DroneStatusReport(
+                        fields[4],
+                        DroneOperationState.valueOf(fields[5]),
+                        Integer.parseInt(fields[6]),
+                        Integer.parseInt(fields[7]),
+                        decodeNullable(fields[8]),
+                        decodeNullableSeverity(fields[9]),
+                        Integer.parseInt(fields[10])
+                );
+                return new Message(messageType, correlationId, senderId, droneStatus);
+            }
+            default -> throw new IllegalArgumentException("Invalid payload type: " + payloadType);
         }
+    }
 
-        FireEvent fireEvent = new FireEvent(
-                fields[3],
-                fields[4],
-                Integer.parseInt(fields[5]),
-                EventType.valueOf(fields[6]),
-                Severity.valueOf(fields[7])
-        );
+    private String encodeNullable(String value) {
+        return value == null ? NULL_VALUE : value;
+    }
 
-        return new Message(messageType, correlationId, senderId, fireEvent);
+    private String decodeNullable(String value) {
+        return NULL_VALUE.equals(value) ? null : value;
+    }
+
+    private Severity decodeNullableSeverity(String value) {
+        String decoded = decodeNullable(value);
+        return decoded == null ? null : Severity.valueOf(decoded);
     }
 }
