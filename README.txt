@@ -9,7 +9,7 @@ SYSC-3303:G1
   Worked on: Scheduler state machine, scheduling logic, unit tests (FSM), Class diagram, State machine diagram
 
 - Fareed El Bokl – 101256495  
-  Worked on: Drone state machine, FireIncidentSubsystem, App (main class), subsystem tests  
+  Worked on: Updating three subsystems to run as separate processes, added multi-drone functionality, added/updated subsystem tests
 
 - Hakan Khan – 101237616  
   Worked on: GUI components, GUI updates for drone state + active incidents, Sequence Diagrams  
@@ -21,34 +21,47 @@ SYSC-3303:G1
 
 ## Overview
 
-Iteration 2 extends the system by introducing finite state machines (FSMs) for both:
+Iteration 3 extends the system by distributing the three subsystems into separate UDP-based programs:
 
-- Scheduler Subsystem  
-- Drone Subsystem  
+- Scheduler Subsystem
+- Drone Subsystem
+- Fire Incident Subsystem
 
 The system now supports:
 
-- Explicit scheduling decisions (even with one drone)
+- Communication between subsystems using UDP messages only
+- Running the Scheduler, Drone, and Fire Incident subsystems as separate processes
+- Multiple independent drone processes registering with the Scheduler at runtime
+- Scheduler-controlled dispatching and rerouting of drones
 - Drone state transitions (Idle → En Route → Dropping → Returning → Refilling)
-- Scheduler state transitions (Waiting ↔ Dispatched)
-- GUI updates for:
-  - Drone state
-  - Number of active incidents
+- Drone status reporting to the Scheduler while traveling and servicing incidents
+- Balanced scheduling decisions using completed workload counts and zone distance
 
-This iteration assumes a single drone but structures scheduling logic to support multiple drones in Iteration 3.
+The Scheduler is now the central coordinator for fire assignments, drone status tracking, and multi-drone workload balancing.
 
 ---
 
-## Iteration 2 Features
+## Iteration 3 Features
 
-### Scheduler Subsystem (State Pattern)
-- WAITING state
-- DISPATCHED state
-- Explicit scheduling decision via:
+### Distributed UDP Subsystems
+- `SchedulerSubsystem.main()` runs the Scheduler process
+- `DroneSubsystem.main()` runs a Drone process
+- `FireIncidentSubsystem.main()` runs the Fire Incident process
+- All subsystem communication now uses `UdpTransport`, `TransportAddress`, and wire-safe `Message` payloads
 
-  chooseDroneFor(FireEvent e)
-
-Even though only one drone exists, this method formalizes scheduling logic and prepares for multi-drone support.
+### Scheduler Subsystem
+The Scheduler now:
+- Registers drones dynamically from `DRONE_STATUS` messages
+- Tracks each drone's UDP address, current zone, target zone, assignment, and completed workload
+- Chooses the best idle drone using:
+  - lowest completed incident count first
+  - shortest zone distance as a tie-breaker
+  - drone ID as a final deterministic tie-breaker
+- Queues fire events when no suitable idle drone is available
+- Supports same-severity rerouting when an en-route drone will pass through a newly requested zone
+- Forwards `COMPLETE` messages back to the Fire Incident Subsystem
+- Tracks active incidents using:
+  getActiveIncidentCount()
 
 ### Drone Subsystem (State Pattern)
 
@@ -60,26 +73,31 @@ Drone states implemented:
 - RETURNING_TO_BASE
 - REFILLING
 
-The drone:
-- Polls the scheduler when idle
-- Sends DRONE_ARRIVED upon reaching zone
-- Sends COMPLETE when incident is resolved
+Each drone now:
+- Runs independently as its own process
+- Binds to its own UDP socket and auto-generates a unique drone ID from its local port
+- Waits for `ASSIGNMENT` and `REROUTE` messages from the Scheduler
+- Sends `DRONE_STATUS` when starting, changing state, and moving between zones
+- Sends `DRONE_ARRIVED` upon reaching the assigned zone
+- Sends `COMPLETE` when the incident is resolved
 
-### Scheduling Logic (Iteration 2)
+### Fire Incident Subsystem
 
-The Scheduler:
-- Queues incoming fire events (FIFO)
-- Dispatches only if drone is available
-- Tracks active incidents using:
+The Fire Incident Subsystem now:
+- Reads incidents from CSV
+- Sends each incident to the Scheduler over UDP as a `FIRE_EVENT`
+- Waits for `COMPLETE` confirmations from the Scheduler
+- Runs independently of the Scheduler and Drone processes
 
-  getActiveIncidentCount()
+### Scheduling Logic (Iteration 3)
 
-Current decision rule:
-- If droneAvailable == true → dispatch
-- Else → queue
+Current decision rules:
+- If an idle drone is available, dispatch the best candidate based on fairness and distance
+- If no idle drone is available, queue the event
+- If an en-route drone with the same severity will pass through the new event's zone, reroute that drone first
 
 This satisfies:
-“Implement core scheduling logic to decide which drone handles a new fire.”
+“The Scheduler coordinates multiple drones, ensuring balanced workloads.”
 
 ---
 
