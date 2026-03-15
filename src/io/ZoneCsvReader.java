@@ -13,7 +13,8 @@ public class ZoneCsvReader {
     // Read the CSV file and returns a list of renderZones objects
     public List<Zone> read(File file) throws IOException {
         List<Zone> zones = new ArrayList<>();
-
+        Zone base = new Zone(0, new Point(0, 0), new Point(75, 75));
+        zones.add(base);
         // Try ensures the file is closed automatically
         try (BufferedReader br = new BufferedReader(new FileReader(file))) {
             String line;

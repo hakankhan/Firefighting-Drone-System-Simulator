@@ -75,6 +75,7 @@ public class SchedulerSubsystem implements Runnable {
     private final ZoneCsvReader reader;
     private final File zoneInput;
     private List<Zone> zones;
+    private final GUI gui;
     private volatile TransportAddress fireAddress;
 
     public SchedulerSubsystem(Transport t, File zoneInput) {
@@ -82,13 +83,24 @@ public class SchedulerSubsystem implements Runnable {
         this.zoneInput = zoneInput;
         this.reader = new ZoneCsvReader();
         this.zones = new ArrayList<>();
+        gui = null;
+    }
+
+    public SchedulerSubsystem(Transport t, File zoneInput, GUI gui) {
+        this.t = t;
+        this.zoneInput = zoneInput;
+        this.reader = new ZoneCsvReader();
+        this.zones = new ArrayList<>();
+        this.gui = gui;
     }
 
     @Override
     public void run() {
         try {
             zones = reader.read(zoneInput);
-
+            if (gui != null) {
+                gui.setZones(zones);
+            }
             while (!Thread.currentThread().isInterrupted()) {
                 ReceivedMessage received = t.receive();
                 handleMessage(received);
@@ -98,10 +110,6 @@ public class SchedulerSubsystem implements Runnable {
         } finally {
             t.close();
         }
-    }
-
-    public List<Zone> getZones() {
-        return zones;
     }
 
     public int getActiveIncidentCount() {
@@ -140,6 +148,9 @@ public class SchedulerSubsystem implements Runnable {
         if (!tryRerouteFor(event) && !tryDispatchToIdleDrone(event)) {
             queue.addLast(event);
         }
+        if (gui != null) {
+            gui.updateZone(event.zoneId, event);
+        }
 
         dispatchQueuedWork();
     }
@@ -166,7 +177,9 @@ public class SchedulerSubsystem implements Runnable {
                 && record.assignedEvent.id.equals(report.currentAssignmentId)) {
             record.reroutePending = false;
         }
-
+        if (gui != null) {
+            gui.updateDrone(record.statusReport);
+        }
         System.out.println("[SCHEDULER] Registered/updated " + droneId + " at " + received.sender
                 + " state=" + report.state + " zone=" + report.currentZoneId
                 + " completed=" + record.completedCount());
@@ -188,8 +201,10 @@ public class SchedulerSubsystem implements Runnable {
                     + " received but fire address is unknown.");
         } else {
             t.send(fireAddress, new Message(MessageType.COMPLETE, message.correlationId, "SCHEDULER", message.fireEvent));
+            if (gui != null) {
+                gui.updateZone(message.fireEvent.zoneId, null);
+            }
         }
-
         System.out.println("[SCHEDULER] COMPLETE " + message.correlationId + " from " + message.senderId);
         dispatchQueuedWork();
     }
@@ -293,10 +308,9 @@ public class SchedulerSubsystem implements Runnable {
         try {
             Transport transport = new UdpTransport(UdpConfig.SCHEDULER_PORT);
             GUI gui = new GUI();
-            SchedulerSubsystem schedulerSubsystem = new SchedulerSubsystem(transport, DEFAULT_ZONE_INPUT);
+            SchedulerSubsystem schedulerSubsystem = new SchedulerSubsystem(transport, DEFAULT_ZONE_INPUT, gui);
             Thread schedulerThread = new Thread(schedulerSubsystem, "Scheduler");
             schedulerThread.start();
-            gui.setSchedulerSubsys(schedulerSubsystem);
 
             System.out.println("[SCHEDULER] Listening on UDP port " + UdpConfig.SCHEDULER_PORT);
 

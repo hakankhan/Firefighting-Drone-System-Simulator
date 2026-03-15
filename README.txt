@@ -92,6 +92,13 @@ This satisfies:
 ---
 
 ## Build and Run Instructions
+Precondition:
+in IntelliJ open Run ->  Edit Configurations
+Select DroneSubsystem run configuration
+click 'Modify Options' dropdown
+Ensure 'Allow multiple instances' is selected
+save/apply
+    or else you will only be able to run a single drone
 
 1. Open project in IntelliJ
 2. Mark src/ as Sources Root
@@ -99,7 +106,9 @@ This satisfies:
    - Zone CSV
    - Event CSV
 4. Run:
-   - App.java
+   - SchedulerSubsystem.main()
+   - DroneSubsystem.main() as many times as you want drones
+   - FireIncidentSubsyste.main()
 5. Observe:
    - Fire events read
    - Assignments sent
