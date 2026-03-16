@@ -136,13 +136,23 @@ public class RenderPanel extends JPanel {
         int y = (int) (location.getY() * actualScale);
 
         // draw drone as a circle
-        g2d.setColor(droneColor);
+        switch (drone.state) {
+            case DROPPING_AGENT -> {
+                g2d.setColor(Color.BLUE);
+            }
+            case null, default -> {
+                g2d.setColor(droneColor);
+            }
+        }
         int diameter = (int) (50 * actualScale);
         g2d.fillOval(x - diameter / 2, y - diameter / 2, diameter, diameter);
 
         // draw drone "ID"
+
         g2d.setColor(Color.BLACK);
-        g2d.drawString("Drone - " + drone.state.toString(), x + 8, y - 8); // Draw a label near the drone with its current status
+
+
+        g2d.drawString(drone.droneId + ": " + drone.state.toString(), x + 8, y - 8); // Draw a label near the drone with its current status
     }
 
     public void setScale(int scale) {
