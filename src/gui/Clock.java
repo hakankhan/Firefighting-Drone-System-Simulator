@@ -12,7 +12,7 @@ public class Clock extends JPanel {
     public Clock(int speed) {
         this.speed = speed;
         lastUpdateTime = System.currentTimeMillis();
-        timer = new Timer(100, e -> {
+        timer = new Timer(15, e -> {
             update();
         });
         counterLabel = new JLabel();

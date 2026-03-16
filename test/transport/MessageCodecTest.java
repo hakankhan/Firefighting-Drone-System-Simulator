@@ -1,0 +1,97 @@
+package transport;
+
+import model.DroneOperationState;
+import model.DroneStatusReport;
+import model.EventType;
+import model.FireEvent;
+import model.Message;
+import model.MessageType;
+import model.Severity;
+import org.junit.jupiter.api.Test;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+public class MessageCodecTest {
+    private final MessageCodec codec = new MessageCodec();
+
+    @Test
+    public void encodeDecode_fireEventMessage_roundTrips() {
+        FireEvent fireEvent = new FireEvent("FIRE-1", "14:03:15", 1, EventType.FIRE_DETECTED, Severity.High);
+        Message original = new Message(MessageType.ASSIGNMENT, fireEvent.id, "SCHEDULER", fireEvent);
+
+        Message decoded = codec.decode(codec.encode(original));
+
+        assertEquals(MessageType.ASSIGNMENT, decoded.type);
+        assertEquals("SCHEDULER", decoded.senderId);
+        assertNotNull(decoded.fireEvent);
+        assertEquals("FIRE-1", decoded.fireEvent.id);
+        assertEquals(1, decoded.fireEvent.zoneId);
+        assertEquals(Severity.High, decoded.fireEvent.severity);
+    }
+
+    @Test
+    public void encodeDecode_droneStatusMessage_roundTrips() {
+        DroneStatusReport report = new DroneStatusReport(
+                "DRONE-6001",
+                DroneOperationState.EN_ROUTE,
+                1,
+                3,
+                "FIRE-9",
+                Severity.Moderate,
+                2
+        );
+        Message original = new Message(MessageType.DRONE_STATUS, "DRONE-6001", "DRONE-6001", report);
+
+        Message decoded = codec.decode(codec.encode(original));
+
+        assertEquals(MessageType.DRONE_STATUS, decoded.type);
+        assertNotNull(decoded.droneStatus);
+        assertEquals("DRONE-6001", decoded.droneStatus.droneId);
+        assertEquals(DroneOperationState.EN_ROUTE, decoded.droneStatus.state);
+        assertEquals(3, decoded.droneStatus.targetZoneId);
+        assertEquals("FIRE-9", decoded.droneStatus.currentAssignmentId);
+        assertEquals(Severity.Moderate, decoded.droneStatus.currentAssignmentSeverity);
+        assertEquals(2, decoded.droneStatus.completedCount);
+    }
+
+    @Test
+    public void encodeDecode_nonePayloadMessage_roundTrips() {
+        Message original = new Message(MessageType.NO_TASK, "none", "SCHEDULER", (FireEvent) null);
+
+        Message decoded = codec.decode(codec.encode(original));
+
+        assertEquals(MessageType.NO_TASK, decoded.type);
+        assertEquals("SCHEDULER", decoded.senderId);
+        assertNull(decoded.fireEvent);
+        assertNull(decoded.droneStatus);
+    }
+
+    @Test
+    public void decode_invalidPayloadType_throwsIllegalArgumentException() {
+        assertThrows(IllegalArgumentException.class,
+                () -> codec.decode("ASSIGNMENT|c1|SCHEDULER|UNKNOWN|bad"));
+    }
+
+    @Test
+    public void decode_invalidFieldCount_throwsIllegalArgumentException() {
+        assertThrows(IllegalArgumentException.class,
+                () -> codec.decode("DRONE_STATUS|c1|DRONE-1|DRONE_STATUS|DRONE-1"));
+    }
+
+    @Test
+    public void message_withBothPayloads_throwsIllegalArgumentException() {
+        FireEvent fireEvent = new FireEvent("FIRE-1", "14:03:15", 1, EventType.FIRE_DETECTED, Severity.Low);
+        DroneStatusReport report = new DroneStatusReport(
+                "DRONE-6001",
+                DroneOperationState.IDLE,
+                0,
+                0,
+                null,
+                null,
+                0
+        );
+
+        assertThrows(IllegalArgumentException.class,
+                () -> new Message(MessageType.DRONE_STATUS, "DRONE-6001", "DRONE-6001", fireEvent, report));
+    }
+}

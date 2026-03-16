@@ -1,39 +1,35 @@
 package gui;
 
+import model.DroneStatusReport;
 import model.FireEvent;
 import model.Zone;
-import subsystems.DroneSubsystem;
-import subsystems.FireIncidentSubsystem;
 
 import javax.swing.*;
 import java.awt.*;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 public class RenderPanel extends JPanel {
     private int scale;
     private List<Zone> zones;
-    private List<DroneSubsystem> drones;
-    private List<FireIncidentSubsystem> fires;
 
     // temporary colours
     private Color zoneColor = new Color(0, 100, 255);
     private Color droneColor = Color.RED;
     private Color fireColor = Color.ORANGE;
     private boolean showLabels = true;
+    private Map<String, DroneStatusReport> drones;
 
     public RenderPanel(int scale) {
         this.scale = scale;
         setBackground(Color.WHITE);
         setOpaque(true);
+        drones = new HashMap<>();
     }
 
     public void setZones(List<Zone> zones) {
         this.zones = zones;
-        repaint();
-    }
-
-    public void setDrones(List<DroneSubsystem> drones) {
-        this.drones = drones;
         repaint();
     }
 
@@ -61,8 +57,8 @@ public class RenderPanel extends JPanel {
 
         int x = (int) ((int) boundingBox[0].getX() * actualScale);
         int y = (int) ((int) boundingBox[0].getY() * actualScale);
-        int width = (int) ((int) (boundingBox[1].getX() - x) * actualScale);
-        int height = (int) ((int) (boundingBox[1].getY() - y) * actualScale);
+        int width = (int) ((int) (boundingBox[1].getX() * actualScale - x));
+        int height = (int) ((int) (boundingBox[1].getY() * actualScale - y));
 
         // fill
         g2d.setColor(new Color(zoneColor.getRed(), zoneColor.getGreen(),
@@ -99,7 +95,12 @@ public class RenderPanel extends JPanel {
 
     private void paintZoneLabel(Graphics2D g2d, Zone zone) {
         Point mid = zone.returnMidPoint();
-        String label = "Zone " + zone.getId();
+        String label;
+        if (zone.getId() == 0) {
+            label = "BASE ";
+        } else {
+            label = "Zone " + zone.getId();
+        }
         double actualScale = scale / 100.0;
 
         // draw background for better readability
@@ -123,15 +124,16 @@ public class RenderPanel extends JPanel {
     private void paintDrones(Graphics2D g2d) {
         if (drones == null) return;
 
-        for (DroneSubsystem drone : drones) {
+        for (DroneStatusReport drone : drones.values()) {
             paintDrone(g2d, drone);
         }
     }
 
-    private void paintDrone(Graphics2D g2d, DroneSubsystem drone) {
+    public void paintDrone(Graphics2D g2d, DroneStatusReport drone) {
         double actualScale = scale / 100.0;
-        int x = (int) ((int) drone.getLocation().getX() * actualScale);
-        int y = (int) ((int) drone.getLocation().getY() * actualScale);
+        Point location = zones.get(drone.currentZoneId).returnMidPoint();
+        int x = (int) (location.getX() * actualScale);
+        int y = (int) (location.getY() * actualScale);
 
         // draw drone as a circle
         g2d.setColor(droneColor);
@@ -140,10 +142,18 @@ public class RenderPanel extends JPanel {
 
         // draw drone "ID"
         g2d.setColor(Color.BLACK);
-        g2d.drawString("Drone", (int) (x * actualScale), (int) (y * actualScale));
+        g2d.drawString("Drone - " + drone.state.toString(), x + 8, y - 8); // Draw a label near the drone with its current status
     }
 
     public void setScale(int scale) {
         this.scale = scale;
+    }
+
+    public void updateDrone(DroneStatusReport status) {
+        drones.put(status.droneId, status);
+    }
+
+    public void updateZone(int ZoneID, FireEvent fire) {
+        zones.get(ZoneID).setFire(fire);
     }
 }

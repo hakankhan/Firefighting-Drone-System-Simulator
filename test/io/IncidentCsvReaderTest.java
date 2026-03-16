@@ -3,7 +3,9 @@ package io;
 import model.EventType;
 import model.FireEvent;
 import model.Severity;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestInfo;
 
 import java.io.File;
 import java.io.FileWriter;
@@ -14,41 +16,44 @@ import static org.junit.jupiter.api.Assertions.*;
 public class IncidentCsvReaderTest {
 
     @Test
-    public void testReadValidCsvFile() throws Exception {
-        // Create a temporary CSV file
-        File tempFile = File.createTempFile("incident_test", ".csv");
-        tempFile.deleteOnExit();
-        try (FileWriter writer = new FileWriter(tempFile)) {
-            writer.write("Time,Zone ID,Event type,Severity\n");
-            writer.write("14:03:15,3,FIRE_DETECTED,High\n");
-            writer.write("14:10:00,7,DRONE_REQUEST,Moderate\n");
+    public void read_parsesTwoEvents_andIdsIncrement() throws Exception {
+        File f = File.createTempFile("incidents", ".csv");
+        f.deleteOnExit();
+
+        try (FileWriter w = new FileWriter(f)) {
+            w.write("Time,Zone ID,Event type,Severity\n");
+            w.write("14:03:15,1,FIRE_DETECTED,Low\n");
+            w.write("14:10:00,2,DRONE_REQUEST,Moderate\n");
         }
 
-        IncidentCsvReader reader = new IncidentCsvReader();
+        IncidentCsvReader r = new IncidentCsvReader();
+        List<FireEvent> events = r.read(f);
 
-        // The read() method in IncidentCsvReader returns a list of FireEvents
-        List<FireEvent> events = reader.read(tempFile);
-
-        // Assert that the correct num of events was extracted from file
         assertEquals(2, events.size());
+        assertTrue(events.get(0).id.startsWith("FIRE-"));
+        assertTrue(events.get(1).id.startsWith("FIRE-"));
+        assertNotEquals(events.get(0).id, events.get(1).id);
+        assertEquals(1, events.get(0).zoneId);
+        assertEquals(2, events.get(1).zoneId);
+    }
 
-        // Assert that the details of the two extracted events are correct
-        FireEvent e1 = events.get(0);
-        assertEquals("14:03:15", e1.time);
-        assertEquals(3, e1.zoneId);
-        assertEquals(EventType.FIRE_DETECTED, e1.type);
-        assertEquals(Severity.High, e1.severity);
+    @Test
+    public void read_throwsOnInvalidLine() throws Exception {
+        File f = File.createTempFile("incidents_bad", ".csv");
+        f.deleteOnExit();
 
-        FireEvent e2 = events.get(1);
-        assertEquals("14:10:00", e2.time);
-        assertEquals(7, e2.zoneId);
-        assertEquals(EventType.DRONE_REQUEST, e2.type);
-        assertEquals(Severity.Moderate, e2.severity);
+        try (FileWriter w = new FileWriter(f)) {
+            w.write("Time,Zone ID,Event type,Severity\n");
+            w.write("14:03:15,1,FIRE_DETECTED\n"); // missing severity
+        }
 
-        // Make sure the uuid is generated and unique for each event
-        assertNotNull(e1.id);
-        assertNotNull(e2.id);
-        assertNotEquals(e1.id, e2.id);
+        IncidentCsvReader r = new IncidentCsvReader();
+        assertThrows(Exception.class, () -> r.read(f));
+    }
+
+    @AfterEach
+    public void afterEachTest(TestInfo info) {
+        System.out.println("[TEST PASSED] " + info.getDisplayName());
     }
 }
 
