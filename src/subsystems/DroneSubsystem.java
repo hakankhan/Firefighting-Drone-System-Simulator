@@ -399,14 +399,14 @@ public class DroneSubsystem implements Runnable {
     }
 
     private Point zonePoint(int zoneId) {
-        if (zoneId <= 0) {
+        if (zoneId <= 0 || zoneId >= zones.size()) {
             return new Point(BASE_LOCATION);
         }
-        return zones.get(zoneId - 1).returnMidPoint();
+        return zones.get(zoneId).returnMidPoint();
     }
 
     private double computeBaseTimeToTravelOneZoneSeconds() {
-        Point zone1 = zones.get(0).returnMidPoint();
+        Point zone1 = zones.get(1).returnMidPoint();
         double dx = zone1.x - BASE_LOCATION.getX();
         double dy = zone1.y - BASE_LOCATION.getY();
         double dist = Math.sqrt(dx * dx + dy * dy);
