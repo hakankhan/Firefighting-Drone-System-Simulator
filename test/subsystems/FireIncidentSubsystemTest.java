@@ -1,6 +1,7 @@
 package subsystems;
 
 import io.IncidentCsvReader;
+import model.FaultType;
 import model.Message;
 import model.MessageType;
 import org.junit.jupiter.api.AfterEach;
@@ -50,6 +51,7 @@ public class FireIncidentSubsystemTest {
             assertEquals(MessageType.FIRE_EVENT, first.message.type);
             assertNotNull(first.message.fireEvent);
             assertEquals(1, first.message.fireEvent.zoneId);
+            assertEquals(FaultType.NOZZLE_JAMMED, first.message.fireEvent.faultType);
 
             finishFireSubsystem(schedulerTransport, fireAddress, first.message);
             stopThread(fireThread);
@@ -155,9 +157,9 @@ public class FireIncidentSubsystemTest {
         File tempFile = File.createTempFile("fire_test", ".csv");
         tempFile.deleteOnExit();
         try (FileWriter writer = new FileWriter(tempFile)) {
-            writer.write("Time,Zone ID,Event type,Severity\n");
-            writer.write("14:03:15,1,FIRE_DETECTED,Low\n");
-            writer.write("14:10:00,2,DRONE_REQUEST,Moderate\n");
+            writer.write("Time,Zone ID,Event type,Severity,Fault\n");
+            writer.write("14:03:15,1,FIRE_DETECTED,Low,NOZZLE_JAMMED\n");
+            writer.write("14:10:00,2,DRONE_REQUEST,Moderate,NONE\n");
         }
         return tempFile;
     }

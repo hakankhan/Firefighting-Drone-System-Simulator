@@ -3,6 +3,7 @@ package transport;
 import model.DroneOperationState;
 import model.DroneStatusReport;
 import model.EventType;
+import model.FaultType;
 import model.FireEvent;
 import model.Message;
 import model.MessageType;
@@ -30,7 +31,7 @@ public class MessageCodec {
 
         FireEvent e = message.fireEvent;
         return message.type + "|" + message.correlationId + "|" + message.senderId + "|" + PAYLOAD_FIRE_EVENT + "|"
-                + e.id + "|" + e.time + "|" + e.zoneId + "|" + e.type + "|" + e.severity;
+                + e.id + "|" + e.time + "|" + e.zoneId + "|" + e.type + "|" + e.severity + "|" + e.faultType;
     }
 
     public Message decode(String data) {
@@ -43,7 +44,10 @@ public class MessageCodec {
             return new Message(messageType, correlationId, senderId, (FireEvent) null);
         }
 
-        if (fields.length == 8) {
+        if ((fields.length == 8 || fields.length == 9)
+                && !PAYLOAD_NONE.equals(fields[3])
+                && !PAYLOAD_FIRE_EVENT.equals(fields[3])
+                && !PAYLOAD_DRONE_STATUS.equals(fields[3])) {
             MessageType messageType = MessageType.valueOf(fields[0]);
             String correlationId = fields[1];
             String senderId = fields[2];
@@ -52,7 +56,8 @@ public class MessageCodec {
                     fields[4],
                     Integer.parseInt(fields[5]),
                     EventType.valueOf(fields[6]),
-                    Severity.valueOf(fields[7])
+                    Severity.valueOf(fields[7]),
+                    fields.length == 9 ? FaultType.valueOf(fields[8]) : FaultType.NONE
             );
             return new Message(messageType, correlationId, senderId, fireEvent);
         }
@@ -74,7 +79,7 @@ public class MessageCodec {
                 return new Message(messageType, correlationId, senderId, (FireEvent) null);
             }
             case PAYLOAD_FIRE_EVENT -> {
-                if (fields.length != 9) {
+                if (fields.length != 9 && fields.length != 10) {
                     throw new IllegalArgumentException("Invalid FIRE_EVENT payload message length: " + fields.length);
                 }
                 FireEvent fireEvent = new FireEvent(
@@ -82,7 +87,8 @@ public class MessageCodec {
                         fields[5],
                         Integer.parseInt(fields[6]),
                         EventType.valueOf(fields[7]),
-                        Severity.valueOf(fields[8])
+                        Severity.valueOf(fields[8]),
+                        fields.length == 10 ? FaultType.valueOf(fields[9]) : FaultType.NONE
                 );
                 return new Message(messageType, correlationId, senderId, fireEvent);
             }

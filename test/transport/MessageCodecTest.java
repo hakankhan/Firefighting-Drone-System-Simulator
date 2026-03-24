@@ -3,6 +3,7 @@ package transport;
 import model.DroneOperationState;
 import model.DroneStatusReport;
 import model.EventType;
+import model.FaultType;
 import model.FireEvent;
 import model.Message;
 import model.MessageType;
@@ -16,7 +17,14 @@ public class MessageCodecTest {
 
     @Test
     public void encodeDecode_fireEventMessage_roundTrips() {
-        FireEvent fireEvent = new FireEvent("FIRE-1", "14:03:15", 1, EventType.FIRE_DETECTED, Severity.High);
+        FireEvent fireEvent = new FireEvent(
+                "FIRE-1",
+                "14:03:15",
+                1,
+                EventType.FIRE_DETECTED,
+                Severity.High,
+                FaultType.NOZZLE_JAMMED
+        );
         Message original = new Message(MessageType.ASSIGNMENT, fireEvent.id, "SCHEDULER", fireEvent);
 
         Message decoded = codec.decode(codec.encode(original));
@@ -27,6 +35,7 @@ public class MessageCodecTest {
         assertEquals("FIRE-1", decoded.fireEvent.id);
         assertEquals(1, decoded.fireEvent.zoneId);
         assertEquals(Severity.High, decoded.fireEvent.severity);
+        assertEquals(FaultType.NOZZLE_JAMMED, decoded.fireEvent.faultType);
     }
 
     @Test
