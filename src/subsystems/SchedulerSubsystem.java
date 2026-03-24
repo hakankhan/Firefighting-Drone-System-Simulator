@@ -207,6 +207,10 @@ public class SchedulerSubsystem implements Runnable {
         }
         System.out.println("[SCHEDULER] COMPLETE " + message.correlationId + " from " + message.senderId);
         dispatchQueuedWork();
+        // If there's no more fire events in queue, and no fire events assigned to any drone, recall them to base
+        if (!hasRemainingWork()) {
+            recallAllDronesToBase();
+        }
     }
 
     private void onDroneArrived(ReceivedMessage received) {
@@ -235,6 +239,25 @@ public class SchedulerSubsystem implements Runnable {
 
             queue.removeFirst();
             sendAssignment(candidate, next, MessageType.ASSIGNMENT);
+        }
+    }
+
+    private boolean hasRemainingWork() {
+        if (!queue.isEmpty()) {
+            return true;
+        }
+
+        return drones.values().stream().anyMatch(record -> record.assignedEvent != null);
+    }
+
+    private void recallAllDronesToBase() throws IOException {
+        for (DroneRecord record : drones.values()) {
+            if (record.address == null) {
+                continue;
+            }
+
+            t.send(record.address, new Message(MessageType.RETURN_TO_BASE, record.droneId, "SCHEDULER", (FireEvent) null));
+            System.out.println("[SCHEDULER] Sent RETURN_TO_BASE to " + record.droneId + " at " + record.address);
         }
     }
 

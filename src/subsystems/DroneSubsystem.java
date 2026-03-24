@@ -68,6 +68,12 @@ public class DroneSubsystem implements Runnable {
         @Override
         public DroneState step(DroneSubsystem drone) throws IOException, InterruptedException {
             Message command = drone.takeNextSchedulerCommand();
+            // If Scheduler instructs drone to return to base, do so
+            if (command.type == MessageType.RETURN_TO_BASE) {
+                System.out.println("[DRONE " + drone.droneId + "] Received RETURN_TO_BASE.");
+                return new ReturningToBaseState(new RefillAtBaseState(new IdleState()));
+            }
+
             if (command.type != MessageType.ASSIGNMENT && command.type != MessageType.REROUTE) {
                 System.out.println("[DRONE " + drone.droneId + "] Ignored message type: " + command.type);
                 return this;
@@ -309,7 +315,9 @@ public class DroneSubsystem implements Runnable {
                     }
 
                     Message message = received.message;
-                    if (message.type == MessageType.ASSIGNMENT || message.type == MessageType.REROUTE) {
+                    if (message.type == MessageType.ASSIGNMENT
+                            || message.type == MessageType.REROUTE
+                            || message.type == MessageType.RETURN_TO_BASE) {
                         schedulerCommands.put(message);
                     } else {
                         System.out.println("[DRONE " + droneId + "] Ignored message type: " + message.type);

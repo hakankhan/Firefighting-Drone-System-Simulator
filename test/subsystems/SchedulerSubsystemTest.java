@@ -175,6 +175,47 @@ public class SchedulerSubsystemTest {
     }
 
     @Test
+    public void scheduler_recallsDronesWhenNoWorkRemains() throws Exception {
+        DatagramSocket schedulerSocket = new DatagramSocket(0);
+        DatagramSocket droneSocket = new DatagramSocket(0);
+        DatagramSocket fireSocket = new DatagramSocket(0);
+
+        try {
+            schedulerSocket.setSoTimeout(SOCKET_TIMEOUT_MS);
+            droneSocket.setSoTimeout(SOCKET_TIMEOUT_MS);
+            fireSocket.setSoTimeout(SOCKET_TIMEOUT_MS);
+
+            UdpTransport schedulerTransport = new UdpTransport(schedulerSocket, new MessageCodec());
+            UdpTransport droneTransport = new UdpTransport(droneSocket, new MessageCodec());
+            UdpTransport fireTransport = new UdpTransport(fireSocket, new MessageCodec());
+            TransportAddress schedulerAddress = addressFor(schedulerSocket);
+
+            SchedulerSubsystem scheduler = new SchedulerSubsystem(schedulerTransport, makeZonesFile());
+            Thread schedulerThread = startScheduler(scheduler);
+
+            droneTransport.send(schedulerAddress, idleStatusMessage("DRONE-1", 2, 0));
+            fireTransport.send(schedulerAddress, fireEventMessage("FIRE-1", 1, Severity.Low));
+
+            ReceivedMessage assignment = droneTransport.receive();
+            assertEquals(MessageType.ASSIGNMENT, assignment.message.type);
+
+            droneTransport.send(schedulerAddress, fireCompleteMessage("DRONE-1", "FIRE-1", 1, Severity.Low));
+
+            ReceivedMessage forwarded = fireTransport.receive();
+            assertEquals(MessageType.COMPLETE, forwarded.message.type);
+
+            ReceivedMessage recall = droneTransport.receive();
+            assertEquals(MessageType.RETURN_TO_BASE, recall.message.type);
+
+            stopScheduler(schedulerThread, schedulerTransport);
+        } finally {
+            schedulerSocket.close();
+            droneSocket.close();
+            fireSocket.close();
+        }
+    }
+
+    @Test
     public void scheduler_reroutesEnRouteDroneForSameSeverityPassThroughEvent() throws Exception {
         DatagramSocket schedulerSocket = new DatagramSocket(0);
         DatagramSocket droneSocket = new DatagramSocket(0);

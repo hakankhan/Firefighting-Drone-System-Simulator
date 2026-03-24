@@ -126,6 +126,47 @@ public class DroneSubsystemTest {
         }
     }
 
+    @Test
+    public void drone_returnToBase_returnsToZoneZeroAndBecomesIdle() throws Exception {
+        DatagramSocket schedulerSocket = new DatagramSocket(0);
+        DatagramSocket droneSocket = new DatagramSocket(0);
+
+        try {
+            schedulerSocket.setSoTimeout(SOCKET_TIMEOUT_MS);
+            droneSocket.setSoTimeout(SOCKET_TIMEOUT_MS);
+
+            UdpTransport schedulerTransport = new UdpTransport(schedulerSocket, new MessageCodec());
+            UdpTransport droneTransport = new UdpTransport(droneSocket, new MessageCodec());
+            TransportAddress schedulerAddress = addressFor(schedulerSocket);
+            TransportAddress droneAddress = addressFor(droneSocket);
+            File zonesFile = makeZonesFile();
+
+            DroneSubsystem drone = new DroneSubsystem(droneTransport, zonesFile, schedulerAddress, "DRONE-TEST", 0.0);
+            Thread droneThread = new Thread(drone, "DroneTestThread");
+            droneThread.start();
+
+            schedulerTransport.receive();
+
+            FireEvent event = new FireEvent("FIRE-1", "14:03:15", 2, EventType.FIRE_DETECTED, Severity.Low);
+            schedulerTransport.send(droneAddress, new Message(MessageType.ASSIGNMENT, event.id, "SCHEDULER", event));
+
+            receiveUntilType(schedulerTransport, MessageType.COMPLETE, 12);
+            schedulerTransport.send(droneAddress,
+                    new Message(MessageType.RETURN_TO_BASE, "DRONE-TEST", "SCHEDULER", (FireEvent) null));
+
+            ReceivedMessage idleAtBase = receiveDroneStatus(schedulerTransport, DroneOperationState.IDLE, 0, 20);
+
+            assertEquals("DRONE-TEST", idleAtBase.message.droneStatus.droneId);
+            assertEquals(0, idleAtBase.message.droneStatus.currentZoneId);
+            assertEquals(0, idleAtBase.message.droneStatus.targetZoneId);
+
+            stopThread(droneThread);
+        } finally {
+            schedulerSocket.close();
+            droneSocket.close();
+        }
+    }
+
     private ReceivedMessage receiveUntilType(UdpTransport transport, MessageType expectedType, int maxMessages) throws Exception {
         for (int i = 0; i < maxMessages; i++) {
             ReceivedMessage received = transport.receive();
@@ -134,6 +175,21 @@ public class DroneSubsystemTest {
             }
         }
         fail("Did not receive message type " + expectedType);
+        return null;
+    }
+
+    private ReceivedMessage receiveDroneStatus(UdpTransport transport, DroneOperationState expectedState,
+                                               int expectedZone, int maxMessages) throws Exception {
+        for (int i = 0; i < maxMessages; i++) {
+            ReceivedMessage received = transport.receive();
+            if (received.message.type == MessageType.DRONE_STATUS
+                    && received.message.droneStatus != null
+                    && received.message.droneStatus.state == expectedState
+                    && received.message.droneStatus.currentZoneId == expectedZone) {
+                return received;
+            }
+        }
+        fail("Did not receive DRONE_STATUS " + expectedState + " at zone " + expectedZone);
         return null;
     }
 
