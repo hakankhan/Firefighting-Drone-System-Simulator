@@ -185,7 +185,6 @@ public class DroneSubsystemTest {
 
         try {
             schedulerSocket.setSoTimeout(SOCKET_TIMEOUT_MS);
-            droneSocket.setSoTimeout(SOCKET_TIMEOUT_MS);
 
             UdpTransport schedulerTransport = new UdpTransport(schedulerSocket, new MessageCodec());
             UdpTransport droneTransport = new UdpTransport(droneSocket, new MessageCodec());
@@ -283,6 +282,6 @@ public class DroneSubsystemTest {
 
     @AfterEach
     public void afterEachTest(TestInfo info) {
-        System.out.println("[TEST PASSED] " + info.getDisplayName());
+        System.out.println("[TEST FINISHED] " + info.getDisplayName());
     }
 }

@@ -127,6 +127,7 @@ public class SchedulerSubsystemTest {
 
             assertEquals(MessageType.ASSIGN, assignment.message.type);
             assertEquals("FIRE-1", assignment.message.correlationId);
+            freshDroneTransport.send(schedulerAddress, assignAckMessage("DRONE-2", "FIRE-1"));
             assertThrows(SocketTimeoutException.class, busyDroneTransport::receive);
 
             stopScheduler(schedulerThread, schedulerTransport);
@@ -385,6 +386,6 @@ public class SchedulerSubsystemTest {
 
     @AfterEach
     public void afterEachTest(TestInfo info) {
-        System.out.println("[TEST PASSED] " + info.getDisplayName());
+        System.out.println("[TEST FINISHED] " + info.getDisplayName());
     }
 }
