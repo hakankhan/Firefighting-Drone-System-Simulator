@@ -63,6 +63,9 @@ public class FireIncidentSubsystem implements Runnable {
             Set<String> completed = new HashSet<>();
             while (completed.size() < events.size() && !Thread.currentThread().isInterrupted()) {
                 ReceivedMessage received = t.receive();
+                if (received.message == null) {
+                    continue;
+                }
                 if (!received.sender.equals(schedulerAddress)) {
                     System.out.println("[FIRE] Ignored packet from unexpected sender " + received.sender);
                     continue;
