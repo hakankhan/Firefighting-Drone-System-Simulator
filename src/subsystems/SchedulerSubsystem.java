@@ -16,6 +16,8 @@ import transport.UdpTransport;
 
 import java.io.File;
 import java.io.IOException;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -25,6 +27,16 @@ import java.util.concurrent.LinkedBlockingDeque;
 
 public class SchedulerSubsystem implements Runnable {
     private static final File DEFAULT_ZONE_INPUT = new File("data/Sample_zone_file.csv");
+    private static final int DEFAULT_ASSIGN_ACK_TIMEOUT_MS = 2500;
+    private static final int MAX_ASSIGN_RETRIES = 1;
+    private static final long TIMEOUT_CHECK_INTERVAL_MS = 100L;
+    private static final DateTimeFormatter LOG_TIME_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss.SSS");
+
+    private enum SchedulerState {
+        READY,
+        WAITING_FOR_ACK,
+        ACTIVE_MISSION
+    }
 
     private static final class DroneRecord {
         private final String droneId;
@@ -33,6 +45,7 @@ public class SchedulerSubsystem implements Runnable {
         private FireEvent assignedEvent;
         private int completedCount;
         private boolean reroutePending;
+        private boolean unreachable;
 
         private DroneRecord(String droneId) {
             this.droneId = droneId;
@@ -42,7 +55,8 @@ public class SchedulerSubsystem implements Runnable {
             return statusReport != null
                     && statusReport.state == DroneOperationState.IDLE
                     && assignedEvent == null
-                    && address != null;
+                    && address != null
+                    && !unreachable;
         }
 
         private boolean isEnRoute() {
@@ -50,7 +64,8 @@ public class SchedulerSubsystem implements Runnable {
                     && statusReport.state == DroneOperationState.EN_ROUTE
                     && assignedEvent != null
                     && address != null
-                    && !reroutePending;
+                    && !reroutePending
+                    && !unreachable;
         }
 
         private int currentZoneId() {
@@ -69,29 +84,53 @@ public class SchedulerSubsystem implements Runnable {
         }
     }
 
+    private static final class PendingAssignment {
+        private final String fireId;
+        private final FireEvent fireEvent;
+        private final String droneId;
+        private final TransportAddress droneAddress;
+        private long sentTimestamp;
+        private int retryCount;
+
+        private PendingAssignment(FireEvent fireEvent, DroneRecord droneRecord, long sentTimestamp) {
+            this.fireId = fireEvent.id;
+            this.fireEvent = fireEvent;
+            this.droneId = droneRecord.droneId;
+            this.droneAddress = droneRecord.address;
+            this.sentTimestamp = sentTimestamp;
+            this.retryCount = 0;
+        }
+    }
+
     private final Transport t;
     private final LinkedBlockingDeque<FireEvent> queue = new LinkedBlockingDeque<>();
     private final Map<String, DroneRecord> drones = new HashMap<>();
     private final ZoneCsvReader reader;
     private final File zoneInput;
+    private final int assignAckTimeoutMs;
     private List<Zone> zones;
     private final GUI gui;
     private volatile TransportAddress fireAddress;
+    private volatile boolean running = true;
+    private volatile SchedulerState state = SchedulerState.READY;
+    private volatile Thread timeoutWatcherThread;
+    private PendingAssignment pendingAssignment;
 
     public SchedulerSubsystem(Transport t, File zoneInput) {
-        this.t = t;
-        this.zoneInput = zoneInput;
-        this.reader = new ZoneCsvReader();
-        this.zones = new ArrayList<>();
-        gui = null;
+        this(t, zoneInput, null, DEFAULT_ASSIGN_ACK_TIMEOUT_MS);
     }
 
     public SchedulerSubsystem(Transport t, File zoneInput, GUI gui) {
+        this(t, zoneInput, gui, DEFAULT_ASSIGN_ACK_TIMEOUT_MS);
+    }
+
+    SchedulerSubsystem(Transport t, File zoneInput, GUI gui, int assignAckTimeoutMs) {
         this.t = t;
         this.zoneInput = zoneInput;
         this.reader = new ZoneCsvReader();
         this.zones = new ArrayList<>();
         this.gui = gui;
+        this.assignAckTimeoutMs = Math.max(1, assignAckTimeoutMs);
     }
 
     @Override
@@ -101,35 +140,49 @@ public class SchedulerSubsystem implements Runnable {
             if (gui != null) {
                 gui.setZones(zones);
             }
+            startTimeoutWatcher();
             while (!Thread.currentThread().isInterrupted()) {
                 ReceivedMessage received = t.receive();
+                if (received.message == null) {
+                    continue;
+                }
                 handleMessage(received);
             }
         } catch (IOException e) {
-            System.out.println("[SCHEDULER] Transport error: " + e.getMessage());
+            if (running) {
+                System.out.println("[SCHEDULER] Transport error: " + e.getMessage());
+            }
         } finally {
+            running = false;
+            if (timeoutWatcherThread != null) {
+                timeoutWatcherThread.interrupt();
+            }
             t.close();
         }
     }
 
-    public int getActiveIncidentCount() {
+    public synchronized int getActiveIncidentCount() {
         int activeAssignments = 0;
         for (DroneRecord record : drones.values()) {
             if (record.assignedEvent != null) {
                 activeAssignments++;
             }
         }
+        if (pendingAssignment != null) {
+            activeAssignments++;
+        }
         return queue.size() + activeAssignments;
     }
 
-    private void handleMessage(ReceivedMessage received) throws IOException {
+    private synchronized void handleMessage(ReceivedMessage received) throws IOException {
         Message message = received.message;
         switch (message.type) {
             case FIRE_EVENT -> onFireEvent(received);
             case DRONE_STATUS -> onDroneStatus(received);
             case COMPLETE -> onComplete(received);
             case DRONE_ARRIVED -> onDroneArrived(received);
-            case POLL, DRONE_AVAILABLE, ASSIGNMENT, NO_TASK, REROUTE -> {
+            case ASSIGN_ACK -> onAssignAck(received);
+            case POLL, DRONE_AVAILABLE, ASSIGN, ASSIGNMENT, NO_TASK, REROUTE -> {
                 System.out.println("[SCHEDULER] Ignored legacy/unexpected message type: " + message.type);
             }
         }
@@ -168,6 +221,7 @@ public class SchedulerSubsystem implements Runnable {
         record.address = received.sender;
         record.statusReport = report;
         record.completedCount = Math.max(record.completedCount, report.completedCount);
+        record.unreachable = false;
 
         if (report.currentAssignmentId == null && report.state == DroneOperationState.IDLE) {
             record.assignedEvent = null;
@@ -184,6 +238,7 @@ public class SchedulerSubsystem implements Runnable {
                 + " state=" + report.state + " zone=" + report.currentZoneId
                 + " completed=" + record.completedCount());
 
+        refreshState();
         dispatchQueuedWork();
     }
 
@@ -206,6 +261,7 @@ public class SchedulerSubsystem implements Runnable {
             }
         }
         System.out.println("[SCHEDULER] COMPLETE " + message.correlationId + " from " + message.senderId);
+        refreshState();
         dispatchQueuedWork();
         // If there's no more fire events in queue, and no fire events assigned to any drone, recall them to base
         if (!hasRemainingWork()) {
@@ -219,31 +275,76 @@ public class SchedulerSubsystem implements Runnable {
                 + " arrived at zone for event " + message.correlationId);
     }
 
+    private void onAssignAck(ReceivedMessage received) throws IOException {
+        Message message = received.message;
+        if (pendingAssignment == null) {
+            System.out.println("[SCHEDULER] Ignored ASSIGN_ACK with no pending assignment for " + message.correlationId);
+            return;
+        }
+
+        if (!pendingAssignment.fireId.equals(message.correlationId)
+                || !pendingAssignment.droneId.equals(message.senderId)) {
+            System.out.println("[SCHEDULER] Ignored ASSIGN_ACK for unexpected assignment fire="
+                    + message.correlationId + " drone=" + message.senderId);
+            return;
+        }
+
+        DroneRecord record = drones.get(message.senderId);
+        if (record == null) {
+            System.out.println("[SCHEDULER] Ignored ASSIGN_ACK from unknown drone " + message.senderId);
+            return;
+        }
+
+        record.assignedEvent = pendingAssignment.fireEvent;
+        record.reroutePending = false;
+        logEvent("ACK_RECEIVED", pendingAssignment.fireId, pendingAssignment.droneId,
+                "retryCount=" + pendingAssignment.retryCount);
+        pendingAssignment = null;
+        refreshState();
+        dispatchQueuedWork();
+    }
+
     private boolean tryDispatchToIdleDrone(FireEvent event) throws IOException {
+        if (pendingAssignment != null) {
+            return false;
+        }
+
         DroneRecord candidate = chooseBestIdleDrone(event);
         if (candidate == null) {
             return false;
         }
 
-        sendAssignment(candidate, event, MessageType.ASSIGNMENT);
+        sendAssign(candidate, event);
         return true;
     }
 
     private void dispatchQueuedWork() throws IOException {
+        if (pendingAssignment != null) {
+            refreshState();
+            return;
+        }
+
         while (!queue.isEmpty()) {
             FireEvent next = queue.peekFirst();
             DroneRecord candidate = chooseBestIdleDrone(next);
             if (candidate == null) {
+                refreshState();
                 return;
             }
 
             queue.removeFirst();
-            sendAssignment(candidate, next, MessageType.ASSIGNMENT);
+            sendAssign(candidate, next);
+            return;
         }
+        refreshState();
     }
 
     private boolean hasRemainingWork() {
         if (!queue.isEmpty()) {
+            return true;
+        }
+
+        if (pendingAssignment != null) {
             return true;
         }
 
@@ -267,11 +368,16 @@ public class SchedulerSubsystem implements Runnable {
             return;
         }
 
-        record.assignedEvent = event;
-        record.reroutePending = type == MessageType.REROUTE;
         t.send(record.address, new Message(type, event.id, "SCHEDULER", event));
         System.out.println("[SCHEDULER] Sent " + type + " for " + event.id + " to " + record.droneId
                 + " at " + record.address);
+    }
+
+    private void sendAssign(DroneRecord record, FireEvent event) throws IOException {
+        sendAssignment(record, event, MessageType.ASSIGN);
+        pendingAssignment = new PendingAssignment(event, record, System.currentTimeMillis());
+        state = SchedulerState.WAITING_FOR_ACK;
+        logEvent("ASSIGN_SENT", event.id, record.droneId, "retryCount=0");
     }
 
     private DroneRecord chooseBestIdleDrone(FireEvent event) {
@@ -302,9 +408,12 @@ public class SchedulerSubsystem implements Runnable {
             queue.addFirst(displaced);
         }
 
+        candidate.assignedEvent = event;
+        candidate.reroutePending = true;
         sendAssignment(candidate, event, MessageType.REROUTE);
         System.out.println("[SCHEDULER] Rerouted " + candidate.droneId + " from "
                 + (displaced == null ? "none" : displaced.id) + " to " + event.id);
+        refreshState();
         return true;
     }
 
@@ -320,6 +429,89 @@ public class SchedulerSubsystem implements Runnable {
 
     private int zoneDistance(int fromZone, int toZone) {
         return Math.abs(toZone - fromZone);
+    }
+
+    private void startTimeoutWatcher() {
+        timeoutWatcherThread = new Thread(() -> {
+            while (running && !Thread.currentThread().isInterrupted()) {
+                try {
+                    Thread.sleep(TIMEOUT_CHECK_INTERVAL_MS);
+                    checkPendingAssignmentTimeout();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                } catch (IOException e) {
+                    if (running) {
+                        System.out.println("[SCHEDULER] Timeout watcher error: " + e.getMessage());
+                    }
+                }
+            }
+        }, "SchedulerAckTimeoutWatcher");
+        timeoutWatcherThread.setDaemon(true);
+        timeoutWatcherThread.start();
+    }
+
+    private synchronized void checkPendingAssignmentTimeout() throws IOException {
+        if (pendingAssignment == null) {
+            return;
+        }
+
+        long elapsed = System.currentTimeMillis() - pendingAssignment.sentTimestamp;
+        if (elapsed < assignAckTimeoutMs) {
+            return;
+        }
+
+        DroneRecord record = drones.get(pendingAssignment.droneId);
+        if (record == null) {
+            pendingAssignment = null;
+            refreshState();
+            return;
+        }
+
+        logEvent("ACK_TIMEOUT", pendingAssignment.fireId, pendingAssignment.droneId,
+                "retryCount=" + pendingAssignment.retryCount);
+
+        if (pendingAssignment.retryCount < MAX_ASSIGN_RETRIES) {
+            pendingAssignment.retryCount++;
+            pendingAssignment.sentTimestamp = System.currentTimeMillis();
+            if (pendingAssignment.droneAddress == null) {
+                System.out.println("[SCHEDULER] Cannot retry ASSIGN to " + pendingAssignment.droneId + ": address unknown.");
+                return;
+            }
+            t.send(pendingAssignment.droneAddress,
+                    new Message(MessageType.ASSIGN, pendingAssignment.fireId, "SCHEDULER", pendingAssignment.fireEvent));
+            System.out.println("[SCHEDULER] Sent ASSIGN for " + pendingAssignment.fireId + " to "
+                    + pendingAssignment.droneId + " at " + pendingAssignment.droneAddress);
+            logEvent("ASSIGN_RETRY_SENT", pendingAssignment.fireId, pendingAssignment.droneId,
+                    "retryCount=" + pendingAssignment.retryCount);
+            return;
+        }
+
+        record.assignedEvent = null;
+        record.reroutePending = false;
+        record.unreachable = true;
+        logEvent("DRONE_MARKED_UNREACHABLE", pendingAssignment.fireId, pendingAssignment.droneId,
+                "retryCount=" + pendingAssignment.retryCount);
+        queue.addFirst(pendingAssignment.fireEvent);
+        pendingAssignment = null;
+        refreshState();
+        dispatchQueuedWork();
+    }
+
+    private void refreshState() {
+        if (pendingAssignment != null) {
+            state = SchedulerState.WAITING_FOR_ACK;
+            return;
+        }
+
+        boolean hasActiveMission = drones.values().stream().anyMatch(record -> record.assignedEvent != null);
+        state = hasActiveMission ? SchedulerState.ACTIVE_MISSION : SchedulerState.READY;
+    }
+
+    private void logEvent(String eventName, String fireId, String droneId, String detail) {
+        String timestamp = LocalDateTime.now().format(LOG_TIME_FORMAT);
+        String suffix = (detail == null || detail.isBlank()) ? "" : " " + detail;
+        System.out.println("[" + timestamp + "] [SCHEDULER] " + eventName
+                + " fireId=" + fireId + " droneId=" + droneId + suffix);
     }
 
     public static void main(String[] args) {

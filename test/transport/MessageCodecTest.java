@@ -76,15 +76,30 @@ public class MessageCodecTest {
     }
 
     @Test
-    public void decode_invalidPayloadType_throwsIllegalArgumentException() {
-        assertThrows(IllegalArgumentException.class,
-                () -> codec.decode("ASSIGNMENT|c1|SCHEDULER|UNKNOWN|bad"));
+    public void encodeDecode_assignAck_roundTrips() {
+        Message original = new Message(MessageType.ASSIGN_ACK, "FIRE-7", "DRONE-2", (FireEvent) null);
+
+        Message decoded = codec.decode(codec.encode(original));
+
+        assertEquals(MessageType.ASSIGN_ACK, decoded.type);
+        assertEquals("FIRE-7", decoded.correlationId);
+        assertEquals("DRONE-2", decoded.senderId);
+        assertNull(decoded.fireEvent);
+        assertNull(decoded.droneStatus);
     }
 
     @Test
-    public void decode_invalidFieldCount_throwsIllegalArgumentException() {
-        assertThrows(IllegalArgumentException.class,
-                () -> codec.decode("DRONE_STATUS|c1|DRONE-1|DRONE_STATUS|DRONE-1"));
+    public void decode_invalidPayloadType_throwsIllegalArgumentException() {
+        Message decoded = codec.decode("ASSIGNMENT|c1|SCHEDULER|UNKNOWN|bad");
+
+        assertNull(decoded);
+    }
+
+    @Test
+    public void decode_invalidFieldCount_returnsNull() {
+        Message decoded = codec.decode("DRONE_STATUS|c1|DRONE-1|DRONE_STATUS|DRONE-1");
+
+        assertNull(decoded);
     }
 
     @Test

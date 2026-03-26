@@ -36,6 +36,7 @@ public class DroneSubsystem implements Runnable {
 
     public enum DroneStatus {
         IDLE("Idle", DroneOperationState.IDLE),
+        WAITING_RETRY("Waiting Retry", DroneOperationState.WAITING_RETRY),
         EN_ROUTE("En Route", DroneOperationState.EN_ROUTE),
         DROPPING_AGENT("Dropping Agent", DroneOperationState.DROPPING_AGENT),
         RETURNING_TO_BASE("Returning To Base", DroneOperationState.RETURNING_TO_BASE),
@@ -74,7 +75,7 @@ public class DroneSubsystem implements Runnable {
                 return new ReturningToBaseState(new RefillAtBaseState(new IdleState()));
             }
 
-            if (command.type != MessageType.ASSIGNMENT && command.type != MessageType.REROUTE) {
+            if (!drone.isAssignmentCommand(command.type) && command.type != MessageType.REROUTE) {
                 System.out.println("[DRONE " + drone.droneId + "] Ignored message type: " + command.type);
                 return this;
             }
@@ -85,6 +86,15 @@ public class DroneSubsystem implements Runnable {
             }
 
             drone.startEvent(command.fireEvent, command.type);
+            if (drone.shouldDropFirstAck(command.type)) {
+                System.out.println("[DRONE " + drone.droneId + "] Simulating packet loss for ASSIGN_ACK on event "
+                        + command.fireEvent.id);
+                return new WaitingRetryState(command.fireEvent.id);
+            }
+
+            if (drone.isAssignmentCommand(command.type)) {
+                drone.sendAssignAck(command.fireEvent.id);
+            }
             return new EnRouteState();
         }
 
@@ -128,6 +138,50 @@ public class DroneSubsystem implements Runnable {
         @Override
         public DroneStatus status() {
             return DroneStatus.EN_ROUTE;
+        }
+    }
+
+    private static class WaitingRetryState implements DroneState {
+        private final String fireId;
+
+        private WaitingRetryState(String fireId) {
+            this.fireId = fireId;
+        }
+
+        @Override
+        public DroneState step(DroneSubsystem drone) throws IOException, InterruptedException {
+            Message command = drone.takeNextSchedulerCommand();
+
+            if (command.type == MessageType.RETURN_TO_BASE) {
+                System.out.println("[DRONE " + drone.droneId + "] Received RETURN_TO_BASE while waiting for retry.");
+                return new ReturningToBaseState(new RefillAtBaseState(new IdleState()));
+            }
+
+            if (!drone.isAssignmentCommand(command.type)) {
+                System.out.println("[DRONE " + drone.droneId + "] Ignored message type while waiting for retry: "
+                        + command.type);
+                return this;
+            }
+
+            if (command.fireEvent == null) {
+                System.out.println("[DRONE " + drone.droneId + "] Received retry ASSIGN with invalid fire event.");
+                return this;
+            }
+
+            if (fireId.equals(command.fireEvent.id)) {
+                drone.startEvent(command.fireEvent, command.type);
+                drone.sendAssignAck(command.fireEvent.id);
+                return new EnRouteState();
+            }
+
+            System.out.println("[DRONE " + drone.droneId + "] Ignored ASSIGN for different fire while waiting for retry: "
+                    + command.fireEvent.id);
+            return this;
+        }
+
+        @Override
+        public DroneStatus status() {
+            return DroneStatus.WAITING_RETRY;
         }
     }
 
@@ -236,22 +290,28 @@ public class DroneSubsystem implements Runnable {
     private int currentZoneId = BASE_ZONE_ID;
     private int completedCount;
     private DroneState state = new IdleState();
+    private boolean dropFirstAck;
 
     public DroneSubsystem(Transport t) throws IOException {
-        this(t, DEFAULT_ZONE_INPUT, null, "DRONE", 1.0);
+        this(t, DEFAULT_ZONE_INPUT, null, "DRONE", 1.0, false);
     }
 
     public DroneSubsystem(Transport t, double simulationTimeScale) throws IOException {
-        this(t, DEFAULT_ZONE_INPUT, null, "DRONE", simulationTimeScale);
+        this(t, DEFAULT_ZONE_INPUT, null, "DRONE", simulationTimeScale, false);
     }
 
     public DroneSubsystem(Transport t, File zoneInput, TransportAddress schedulerAddress, String droneId)
             throws IOException {
-        this(t, zoneInput, schedulerAddress, droneId, 1.0);
+        this(t, zoneInput, schedulerAddress, droneId, 1.0, false);
     }
 
     public DroneSubsystem(Transport t, File zoneInput, TransportAddress schedulerAddress, String droneId,
                           double simulationTimeScale) throws IOException {
+        this(t, zoneInput, schedulerAddress, droneId, simulationTimeScale, false);
+    }
+
+    public DroneSubsystem(Transport t, File zoneInput, TransportAddress schedulerAddress, String droneId,
+                          double simulationTimeScale, boolean dropFirstAck) throws IOException {
         this.t = t;
         this.schedulerAddress = schedulerAddress;
         this.droneId = droneId == null || droneId.isBlank() ? "DRONE" : droneId;
@@ -260,6 +320,7 @@ public class DroneSubsystem implements Runnable {
         this.baseTimeToTravelOneZoneSeconds = computeBaseTimeToTravelOneZoneSeconds();
         this.location = new Point(BASE_LOCATION);
         this.destination = new Point(BASE_LOCATION);
+        this.dropFirstAck = dropFirstAck;
     }
 
     @Override
@@ -309,13 +370,17 @@ public class DroneSubsystem implements Runnable {
             while (running && !Thread.currentThread().isInterrupted()) {
                 try {
                     ReceivedMessage received = t.receive();
+                    if (received.message == null) {
+                        continue;
+                    }
                     if (!received.sender.equals(schedulerAddress)) {
                         System.out.println("[DRONE " + droneId + "] Ignored packet from unexpected sender " + received.sender);
                         continue;
                     }
 
                     Message message = received.message;
-                    if (message.type == MessageType.ASSIGNMENT
+                    if (message.type == MessageType.ASSIGN
+                            || message.type == MessageType.ASSIGNMENT
                             || message.type == MessageType.REROUTE
                             || message.type == MessageType.RETURN_TO_BASE) {
                         schedulerCommands.put(message);
@@ -344,8 +409,13 @@ public class DroneSubsystem implements Runnable {
         Message latestReroute = null;
         Message next;
         while ((next = schedulerCommands.poll()) != null) {
-            if (next.type == MessageType.REROUTE || next.type == MessageType.ASSIGNMENT) {
+            if (next.type == MessageType.REROUTE) {
                 latestReroute = next;
+            } else if (isAssignmentCommand(next.type)
+                    && activeEvent != null
+                    && next.fireEvent != null
+                    && activeEvent.id.equals(next.fireEvent.id)) {
+                sendAssignAck(next.fireEvent.id);
             }
         }
 
@@ -363,10 +433,28 @@ public class DroneSubsystem implements Runnable {
         if (messageType == MessageType.REROUTE && previousEvent != null) {
             System.out.println("[DRONE " + droneId + "] Rerouted from " + previousEvent.id + " to " + event.id);
         } else {
-            System.out.println("[DRONE " + droneId + "] Received ASSIGNMENT: " + event);
+            System.out.println("[DRONE " + droneId + "] Received " + messageType + ": " + event);
         }
 
         System.out.printf("[DRONE %s] Event %s requires %.2fL of agent%n", droneId, event.id, remainingLitresForEvent);
+    }
+
+    private boolean isAssignmentCommand(MessageType messageType) {
+        return messageType == MessageType.ASSIGN || messageType == MessageType.ASSIGNMENT;
+    }
+
+    private boolean shouldDropFirstAck(MessageType messageType) {
+        if (!dropFirstAck || messageType != MessageType.ASSIGN) {
+            return false;
+        }
+
+        dropFirstAck = false;
+        return true;
+    }
+
+    private void sendAssignAck(String fireId) throws IOException {
+        t.send(schedulerAddress, new Message(MessageType.ASSIGN_ACK, fireId, droneId, (FireEvent) null));
+        System.out.println("[DRONE " + droneId + "] Sent ASSIGN_ACK for event " + fireId);
     }
 
     private void travelToAdjacentZone(int nextZone) throws IOException, InterruptedException {

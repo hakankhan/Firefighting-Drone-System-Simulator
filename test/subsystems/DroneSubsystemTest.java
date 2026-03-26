@@ -18,6 +18,7 @@ import java.io.File;
 import java.io.FileWriter;
 import java.net.DatagramSocket;
 import java.net.InetAddress;
+import java.net.SocketTimeoutException;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -78,7 +79,10 @@ public class DroneSubsystemTest {
             schedulerTransport.receive();
 
             FireEvent event = new FireEvent("FIRE-1", "14:03:15", 1, EventType.FIRE_DETECTED, Severity.Low);
-            schedulerTransport.send(droneAddress, new Message(MessageType.ASSIGNMENT, event.id, "SCHEDULER", event));
+            schedulerTransport.send(droneAddress, new Message(MessageType.ASSIGN, event.id, "SCHEDULER", event));
+
+            ReceivedMessage ack = receiveUntilType(schedulerTransport, MessageType.ASSIGN_ACK, 5);
+            assertEquals(event.id, ack.message.correlationId);
 
             ReceivedMessage arrived = receiveUntilType(schedulerTransport, MessageType.DRONE_ARRIVED, 10);
 
@@ -113,7 +117,10 @@ public class DroneSubsystemTest {
             schedulerTransport.receive();
 
             FireEvent event = new FireEvent("FIRE-1", "14:03:15", 1, EventType.FIRE_DETECTED, Severity.Low);
-            schedulerTransport.send(droneAddress, new Message(MessageType.ASSIGNMENT, event.id, "SCHEDULER", event));
+            schedulerTransport.send(droneAddress, new Message(MessageType.ASSIGN, event.id, "SCHEDULER", event));
+
+            ReceivedMessage ack = receiveUntilType(schedulerTransport, MessageType.ASSIGN_ACK, 5);
+            assertEquals(event.id, ack.message.correlationId);
 
             ReceivedMessage complete = receiveUntilType(schedulerTransport, MessageType.COMPLETE, 12);
 
@@ -148,7 +155,10 @@ public class DroneSubsystemTest {
             schedulerTransport.receive();
 
             FireEvent event = new FireEvent("FIRE-1", "14:03:15", 2, EventType.FIRE_DETECTED, Severity.Low);
-            schedulerTransport.send(droneAddress, new Message(MessageType.ASSIGNMENT, event.id, "SCHEDULER", event));
+            schedulerTransport.send(droneAddress, new Message(MessageType.ASSIGN, event.id, "SCHEDULER", event));
+
+            ReceivedMessage ack = receiveUntilType(schedulerTransport, MessageType.ASSIGN_ACK, 5);
+            assertEquals(event.id, ack.message.correlationId);
 
             receiveUntilType(schedulerTransport, MessageType.COMPLETE, 12);
             schedulerTransport.send(droneAddress,
@@ -159,6 +169,61 @@ public class DroneSubsystemTest {
             assertEquals("DRONE-TEST", idleAtBase.message.droneStatus.droneId);
             assertEquals(0, idleAtBase.message.droneStatus.currentZoneId);
             assertEquals(0, idleAtBase.message.droneStatus.targetZoneId);
+
+            stopThread(droneThread);
+        } finally {
+            schedulerSocket.close();
+            droneSocket.close();
+        }
+    }
+
+    @Test
+    public void drone_dropsFirstAssignAck_thenAcknowledgesRetry() throws Exception {
+        DatagramSocket schedulerSocket = new DatagramSocket(0);
+        DatagramSocket droneSocket = new DatagramSocket(0);
+
+        try {
+            schedulerSocket.setSoTimeout(SOCKET_TIMEOUT_MS);
+            droneSocket.setSoTimeout(SOCKET_TIMEOUT_MS);
+
+            UdpTransport schedulerTransport = new UdpTransport(schedulerSocket, new MessageCodec());
+            UdpTransport droneTransport = new UdpTransport(droneSocket, new MessageCodec());
+            TransportAddress schedulerAddress = addressFor(schedulerSocket);
+            TransportAddress droneAddress = addressFor(droneSocket);
+            File zonesFile = makeZonesFile();
+
+            DroneSubsystem drone = new DroneSubsystem(
+                    droneTransport,
+                    zonesFile,
+                    schedulerAddress,
+                    "DRONE-TEST",
+                    0.0,
+                    true
+            );
+            Thread droneThread = new Thread(drone, "DroneTestThread");
+            droneThread.start();
+
+            schedulerTransport.receive();
+
+            FireEvent event = new FireEvent("FIRE-1", "14:03:15", 1, EventType.FIRE_DETECTED, Severity.Low);
+            schedulerTransport.send(droneAddress, new Message(MessageType.ASSIGN, event.id, "SCHEDULER", event));
+
+            ReceivedMessage waitingRetry = receiveDroneStatus(
+                    schedulerTransport,
+                    DroneOperationState.WAITING_RETRY,
+                    0,
+                    5
+            );
+            assertEquals("DRONE-TEST", waitingRetry.message.droneStatus.droneId);
+            assertThrows(SocketTimeoutException.class, schedulerTransport::receive);
+
+            schedulerTransport.send(droneAddress, new Message(MessageType.ASSIGN, event.id, "SCHEDULER", event));
+
+            ReceivedMessage ack = receiveUntilType(schedulerTransport, MessageType.ASSIGN_ACK, 5);
+            assertEquals(event.id, ack.message.correlationId);
+
+            ReceivedMessage complete = receiveUntilType(schedulerTransport, MessageType.COMPLETE, 12);
+            assertEquals(event.id, complete.message.correlationId);
 
             stopThread(droneThread);
         } finally {

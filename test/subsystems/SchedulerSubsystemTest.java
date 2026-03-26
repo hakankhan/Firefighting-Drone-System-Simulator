@@ -25,6 +25,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 public class SchedulerSubsystemTest {
     private static final int SOCKET_TIMEOUT_MS = 1000;
+    private static final int ASSIGN_ACK_TIMEOUT_MS = 150;
 
     @Test
     public void scheduler_registersDroneFromStatusMessage() throws Exception {
@@ -42,7 +43,7 @@ public class SchedulerSubsystemTest {
             UdpTransport fireTransport = new UdpTransport(fireSocket, new MessageCodec());
             TransportAddress schedulerAddress = addressFor(schedulerSocket);
 
-            SchedulerSubsystem scheduler = new SchedulerSubsystem(schedulerTransport, makeZonesFile());
+            SchedulerSubsystem scheduler = new SchedulerSubsystem(schedulerTransport, makeZonesFile(), null, ASSIGN_ACK_TIMEOUT_MS);
             Thread schedulerThread = startScheduler(scheduler);
 
             droneTransport.send(schedulerAddress, idleStatusMessage("DRONE-1", 0, 0));
@@ -50,7 +51,7 @@ public class SchedulerSubsystemTest {
 
             ReceivedMessage assignment = droneTransport.receive();
 
-            assertEquals(MessageType.ASSIGNMENT, assignment.message.type);
+            assertEquals(MessageType.ASSIGN, assignment.message.type);
             assertEquals("FIRE-1", assignment.message.correlationId);
 
             stopScheduler(schedulerThread, schedulerTransport);
@@ -77,7 +78,7 @@ public class SchedulerSubsystemTest {
             UdpTransport fireTransport = new UdpTransport(fireSocket, new MessageCodec());
             TransportAddress schedulerAddress = addressFor(schedulerSocket);
 
-            SchedulerSubsystem scheduler = new SchedulerSubsystem(schedulerTransport, makeZonesFile());
+            SchedulerSubsystem scheduler = new SchedulerSubsystem(schedulerTransport, makeZonesFile(), null, ASSIGN_ACK_TIMEOUT_MS);
             Thread schedulerThread = startScheduler(scheduler);
 
             droneTransport.send(schedulerAddress, idleStatusMessage("DRONE-1", 0, 0));
@@ -85,7 +86,7 @@ public class SchedulerSubsystemTest {
 
             ReceivedMessage assignment = droneTransport.receive();
 
-            assertEquals(MessageType.ASSIGNMENT, assignment.message.type);
+            assertEquals(MessageType.ASSIGN, assignment.message.type);
             assertEquals("FIRE-1", assignment.message.correlationId);
 
             stopScheduler(schedulerThread, schedulerTransport);
@@ -115,7 +116,7 @@ public class SchedulerSubsystemTest {
             UdpTransport fireTransport = new UdpTransport(fireSocket, new MessageCodec());
             TransportAddress schedulerAddress = addressFor(schedulerSocket);
 
-            SchedulerSubsystem scheduler = new SchedulerSubsystem(schedulerTransport, makeZonesFile());
+            SchedulerSubsystem scheduler = new SchedulerSubsystem(schedulerTransport, makeZonesFile(), null, ASSIGN_ACK_TIMEOUT_MS);
             Thread schedulerThread = startScheduler(scheduler);
 
             busyDroneTransport.send(schedulerAddress, idleStatusMessage("DRONE-1", 0, 4));
@@ -124,7 +125,7 @@ public class SchedulerSubsystemTest {
 
             ReceivedMessage assignment = freshDroneTransport.receive();
 
-            assertEquals(MessageType.ASSIGNMENT, assignment.message.type);
+            assertEquals(MessageType.ASSIGN, assignment.message.type);
             assertEquals("FIRE-1", assignment.message.correlationId);
             assertThrows(SocketTimeoutException.class, busyDroneTransport::receive);
 
@@ -153,12 +154,14 @@ public class SchedulerSubsystemTest {
             UdpTransport fireTransport = new UdpTransport(fireSocket, new MessageCodec());
             TransportAddress schedulerAddress = addressFor(schedulerSocket);
 
-            SchedulerSubsystem scheduler = new SchedulerSubsystem(schedulerTransport, makeZonesFile());
+            SchedulerSubsystem scheduler = new SchedulerSubsystem(schedulerTransport, makeZonesFile(), null, ASSIGN_ACK_TIMEOUT_MS);
             Thread schedulerThread = startScheduler(scheduler);
 
             droneTransport.send(schedulerAddress, idleStatusMessage("DRONE-1", 0, 0));
             fireTransport.send(schedulerAddress, fireEventMessage("FIRE-1", 1, Severity.Low));
-            droneTransport.receive();
+            ReceivedMessage assignment = droneTransport.receive();
+            assertEquals(MessageType.ASSIGN, assignment.message.type);
+            droneTransport.send(schedulerAddress, assignAckMessage("DRONE-1", "FIRE-1"));
             droneTransport.send(schedulerAddress, fireCompleteMessage("DRONE-1", "FIRE-1", 1, Severity.Low));
 
             ReceivedMessage forwarded = fireTransport.receive();
@@ -190,14 +193,15 @@ public class SchedulerSubsystemTest {
             UdpTransport fireTransport = new UdpTransport(fireSocket, new MessageCodec());
             TransportAddress schedulerAddress = addressFor(schedulerSocket);
 
-            SchedulerSubsystem scheduler = new SchedulerSubsystem(schedulerTransport, makeZonesFile());
+            SchedulerSubsystem scheduler = new SchedulerSubsystem(schedulerTransport, makeZonesFile(), null, ASSIGN_ACK_TIMEOUT_MS);
             Thread schedulerThread = startScheduler(scheduler);
 
             droneTransport.send(schedulerAddress, idleStatusMessage("DRONE-1", 2, 0));
             fireTransport.send(schedulerAddress, fireEventMessage("FIRE-1", 1, Severity.Low));
 
             ReceivedMessage assignment = droneTransport.receive();
-            assertEquals(MessageType.ASSIGNMENT, assignment.message.type);
+            assertEquals(MessageType.ASSIGN, assignment.message.type);
+            droneTransport.send(schedulerAddress, assignAckMessage("DRONE-1", "FIRE-1"));
 
             droneTransport.send(schedulerAddress, fireCompleteMessage("DRONE-1", "FIRE-1", 1, Severity.Low));
 
@@ -231,12 +235,14 @@ public class SchedulerSubsystemTest {
             UdpTransport fireTransport = new UdpTransport(fireSocket, new MessageCodec());
             TransportAddress schedulerAddress = addressFor(schedulerSocket);
 
-            SchedulerSubsystem scheduler = new SchedulerSubsystem(schedulerTransport, makeZonesFile());
+            SchedulerSubsystem scheduler = new SchedulerSubsystem(schedulerTransport, makeZonesFile(), null, ASSIGN_ACK_TIMEOUT_MS);
             Thread schedulerThread = startScheduler(scheduler);
 
             droneTransport.send(schedulerAddress, idleStatusMessage("DRONE-1", 0, 0));
             fireTransport.send(schedulerAddress, fireEventMessage("FIRE-1", 3, Severity.Moderate));
-            droneTransport.receive();
+            ReceivedMessage assignment = droneTransport.receive();
+            assertEquals(MessageType.ASSIGN, assignment.message.type);
+            droneTransport.send(schedulerAddress, assignAckMessage("DRONE-1", "FIRE-1"));
             droneTransport.send(schedulerAddress,
                     enRouteStatusMessage("DRONE-1", 1, 3, "FIRE-1", Severity.Moderate, 0));
 
@@ -250,6 +256,52 @@ public class SchedulerSubsystemTest {
         } finally {
             schedulerSocket.close();
             droneSocket.close();
+            fireSocket.close();
+        }
+    }
+
+    @Test
+    public void scheduler_retriesAssignOnceBeforeMarkingDroneUnreachable() throws Exception {
+        DatagramSocket schedulerSocket = new DatagramSocket(0);
+        DatagramSocket droneSocket = new DatagramSocket(0);
+        DatagramSocket backupDroneSocket = new DatagramSocket(0);
+        DatagramSocket fireSocket = new DatagramSocket(0);
+
+        try {
+            schedulerSocket.setSoTimeout(SOCKET_TIMEOUT_MS);
+            droneSocket.setSoTimeout(SOCKET_TIMEOUT_MS);
+            backupDroneSocket.setSoTimeout(SOCKET_TIMEOUT_MS);
+            fireSocket.setSoTimeout(SOCKET_TIMEOUT_MS);
+
+            UdpTransport schedulerTransport = new UdpTransport(schedulerSocket, new MessageCodec());
+            UdpTransport droneTransport = new UdpTransport(droneSocket, new MessageCodec());
+            UdpTransport backupDroneTransport = new UdpTransport(backupDroneSocket, new MessageCodec());
+            UdpTransport fireTransport = new UdpTransport(fireSocket, new MessageCodec());
+            TransportAddress schedulerAddress = addressFor(schedulerSocket);
+
+            SchedulerSubsystem scheduler = new SchedulerSubsystem(schedulerTransport, makeZonesFile(), null, ASSIGN_ACK_TIMEOUT_MS);
+            Thread schedulerThread = startScheduler(scheduler);
+
+            droneTransport.send(schedulerAddress, idleStatusMessage("DRONE-1", 0, 0));
+            backupDroneTransport.send(schedulerAddress, idleStatusMessage("DRONE-2", 0, 0));
+            fireTransport.send(schedulerAddress, fireEventMessage("FIRE-1", 1, Severity.Low));
+
+            ReceivedMessage firstAssign = droneTransport.receive();
+            assertEquals(MessageType.ASSIGN, firstAssign.message.type);
+
+            ReceivedMessage retryAssign = droneTransport.receive();
+            assertEquals(MessageType.ASSIGN, retryAssign.message.type);
+            assertEquals("FIRE-1", retryAssign.message.correlationId);
+
+            ReceivedMessage reassigned = backupDroneTransport.receive();
+            assertEquals(MessageType.ASSIGN, reassigned.message.type);
+            assertEquals("FIRE-1", reassigned.message.correlationId);
+
+            stopScheduler(schedulerThread, schedulerTransport);
+        } finally {
+            schedulerSocket.close();
+            droneSocket.close();
+            backupDroneSocket.close();
             fireSocket.close();
         }
     }
@@ -303,6 +355,10 @@ public class SchedulerSubsystemTest {
                 droneId,
                 new FireEvent(fireId, "14:03:15", zoneId, EventType.FIRE_DETECTED, severity)
         );
+    }
+
+    private Message assignAckMessage(String droneId, String fireId) {
+        return new Message(MessageType.ASSIGN_ACK, fireId, droneId, (FireEvent) null);
     }
 
     private File makeZonesFile() throws Exception {
