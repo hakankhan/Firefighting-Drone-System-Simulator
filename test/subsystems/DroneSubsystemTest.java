@@ -2,6 +2,7 @@ package subsystems;
 
 import model.DroneOperationState;
 import model.EventType;
+import model.FaultType;
 import model.FireEvent;
 import model.Message;
 import model.MessageType;
@@ -192,20 +193,20 @@ public class DroneSubsystemTest {
             TransportAddress droneAddress = addressFor(droneSocket);
             File zonesFile = makeZonesFile();
 
-            DroneSubsystem drone = new DroneSubsystem(
-                    droneTransport,
-                    zonesFile,
-                    schedulerAddress,
-                    "DRONE-TEST",
-                    0.0,
-                    true
-            );
+            DroneSubsystem drone = new DroneSubsystem(droneTransport, zonesFile, schedulerAddress, "DRONE-TEST", 0.0);
             Thread droneThread = new Thread(drone, "DroneTestThread");
             droneThread.start();
 
             schedulerTransport.receive();
 
-            FireEvent event = new FireEvent("FIRE-1", "14:03:15", 1, EventType.FIRE_DETECTED, Severity.Low);
+            FireEvent event = new FireEvent(
+                    "FIRE-1",
+                    "14:03:15",
+                    1,
+                    EventType.FIRE_DETECTED,
+                    Severity.Low,
+                    FaultType.PACKET_LOSS
+            );
             schedulerTransport.send(droneAddress, new Message(MessageType.ASSIGN, event.id, "SCHEDULER", event));
 
             ReceivedMessage waitingRetry = receiveDroneStatus(

@@ -11,6 +11,8 @@ import model.Severity;
 
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.HashSet;
+import java.util.Set;
 
 public class MessageCodec {
     private static final String PAYLOAD_NONE = "NONE";
@@ -18,8 +20,13 @@ public class MessageCodec {
     private static final String PAYLOAD_DRONE_STATUS = "DRONE_STATUS";
     private static final String NULL_VALUE = "null";
     private static final DateTimeFormatter LOG_TIME_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss.SSS");
+    private static final Set<String> CORRUPTED_ASSIGNMENTS_SENT = new HashSet<>();
 
     public String encode(Message message) {
+        if (shouldCorruptAssign(message)) {
+            return "CORRUPTED|ASSIGN|" + message.correlationId;
+        }
+
         if (message.fireEvent == null) {
             if (message.droneStatus == null) {
                 return message.type + "|" + message.correlationId + "|" + message.senderId + "|" + PAYLOAD_NONE;
@@ -131,6 +138,20 @@ public class MessageCodec {
     private Severity decodeNullableSeverity(String value) {
         String decoded = decodeNullable(value);
         return decoded == null ? null : Severity.valueOf(decoded);
+    }
+
+    private boolean shouldCorruptAssign(Message message) {
+        if (message == null || message.type != MessageType.ASSIGN || message.fireEvent == null) {
+            return false;
+        }
+
+        if (message.fireEvent.faultType != FaultType.CORRUPTED_MESSAGE) {
+            return false;
+        }
+
+        synchronized (CORRUPTED_ASSIGNMENTS_SENT) {
+            return CORRUPTED_ASSIGNMENTS_SENT.add(message.correlationId);
+        }
     }
 
     private void logCorruptedPacketIgnored() {

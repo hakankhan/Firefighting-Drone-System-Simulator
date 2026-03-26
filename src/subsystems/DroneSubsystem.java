@@ -3,6 +3,7 @@ package subsystems;
 import io.ZoneCsvReader;
 import model.DroneOperationState;
 import model.DroneStatusReport;
+import model.FaultType;
 import model.FireEvent;
 import model.Message;
 import model.MessageType;
@@ -290,28 +291,23 @@ public class DroneSubsystem implements Runnable {
     private int currentZoneId = BASE_ZONE_ID;
     private int completedCount;
     private DroneState state = new IdleState();
-    private boolean dropFirstAck;
+    private String packetLossSimulatedFireId;
 
     public DroneSubsystem(Transport t) throws IOException {
-        this(t, DEFAULT_ZONE_INPUT, null, "DRONE", 1.0, false);
+        this(t, DEFAULT_ZONE_INPUT, null, "DRONE", 1.0);
     }
 
     public DroneSubsystem(Transport t, double simulationTimeScale) throws IOException {
-        this(t, DEFAULT_ZONE_INPUT, null, "DRONE", simulationTimeScale, false);
+        this(t, DEFAULT_ZONE_INPUT, null, "DRONE", simulationTimeScale);
     }
 
     public DroneSubsystem(Transport t, File zoneInput, TransportAddress schedulerAddress, String droneId)
             throws IOException {
-        this(t, zoneInput, schedulerAddress, droneId, 1.0, false);
+        this(t, zoneInput, schedulerAddress, droneId, 1.0);
     }
 
     public DroneSubsystem(Transport t, File zoneInput, TransportAddress schedulerAddress, String droneId,
                           double simulationTimeScale) throws IOException {
-        this(t, zoneInput, schedulerAddress, droneId, simulationTimeScale, false);
-    }
-
-    public DroneSubsystem(Transport t, File zoneInput, TransportAddress schedulerAddress, String droneId,
-                          double simulationTimeScale, boolean dropFirstAck) throws IOException {
         this.t = t;
         this.schedulerAddress = schedulerAddress;
         this.droneId = droneId == null || droneId.isBlank() ? "DRONE" : droneId;
@@ -320,7 +316,6 @@ public class DroneSubsystem implements Runnable {
         this.baseTimeToTravelOneZoneSeconds = computeBaseTimeToTravelOneZoneSeconds();
         this.location = new Point(BASE_LOCATION);
         this.destination = new Point(BASE_LOCATION);
-        this.dropFirstAck = dropFirstAck;
     }
 
     @Override
@@ -444,11 +439,19 @@ public class DroneSubsystem implements Runnable {
     }
 
     private boolean shouldDropFirstAck(MessageType messageType) {
-        if (!dropFirstAck || messageType != MessageType.ASSIGN) {
+        if (messageType != MessageType.ASSIGN || activeEvent == null) {
             return false;
         }
 
-        dropFirstAck = false;
+        if (activeEvent.faultType != FaultType.PACKET_LOSS) {
+            return false;
+        }
+
+        if (activeEvent.id.equals(packetLossSimulatedFireId)) {
+            return false;
+        }
+
+        packetLossSimulatedFireId = activeEvent.id;
         return true;
     }
 

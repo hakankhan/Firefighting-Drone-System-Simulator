@@ -103,6 +103,24 @@ public class MessageCodecTest {
     }
 
     @Test
+    public void encode_assignWithCorruptedMessageFault_producesInvalidPayloadOnce() {
+        FireEvent fireEvent = new FireEvent(
+                "FIRE-C",
+                "14:03:15",
+                1,
+                EventType.FIRE_DETECTED,
+                Severity.Low,
+                FaultType.CORRUPTED_MESSAGE
+        );
+
+        String first = codec.encode(new Message(MessageType.ASSIGN, fireEvent.id, "SCHEDULER", fireEvent));
+        String second = codec.encode(new Message(MessageType.ASSIGN, fireEvent.id, "SCHEDULER", fireEvent));
+
+        assertNull(codec.decode(first));
+        assertNotNull(codec.decode(second));
+    }
+
+    @Test
     public void message_withBothPayloads_throwsIllegalArgumentException() {
         FireEvent fireEvent = new FireEvent("FIRE-1", "14:03:15", 1, EventType.FIRE_DETECTED, Severity.Low);
         DroneStatusReport report = new DroneStatusReport(
