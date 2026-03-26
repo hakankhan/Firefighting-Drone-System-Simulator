@@ -1,6 +1,7 @@
 package gui;
 
 import model.DroneStatusReport;
+import model.FaultType;
 import model.FireEvent;
 import model.Zone;
 
@@ -130,6 +131,18 @@ public class GUI {
     public void updateDrone(DroneStatusReport status) {
         renderer.updateDrone(status);
         control.log.append(status.droneId + " State: " + status.state + " Zone: " + status.currentZoneId + "\n----\n");
+    }
+
+    public void showDroneFault(String droneId, FaultType fault) {
+        if (renderer.showDroneFault(droneId, fault)) {
+            control.log.append(droneId + " Fault: " + fault + "\n----\n");
+        }
+    }
+
+    public void clearDroneFault(String droneId) {
+        if (renderer.clearDroneFault(droneId)) {
+            control.log.append(droneId + " Fault Cleared\n----\n");
+        }
     }
 
 

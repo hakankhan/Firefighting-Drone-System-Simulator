@@ -1,6 +1,8 @@
 package gui;
 
 import model.DroneStatusReport;
+import model.DroneOperationState;
+import model.FaultType;
 import model.FireEvent;
 import model.Zone;
 
@@ -11,21 +13,26 @@ import java.util.List;
 import java.util.Map;
 
 public class RenderPanel extends JPanel {
+    private static final Color PACKET_LOSS_COLOR = new Color(245, 166, 35);
+    private static final Color CORRUPTED_MESSAGE_RING = new Color(214, 69, 65);
+    private static final Color DEFAULT_DRONE_COLOR = Color.RED;
+    private static final Color DROPPING_AGENT_COLOR = Color.BLUE;
     private int scale;
     private List<Zone> zones;
 
     // temporary colours
     private Color zoneColor = new Color(0, 100, 255);
-    private Color droneColor = Color.RED;
     private Color fireColor = Color.ORANGE;
     private boolean showLabels = true;
     private Map<String, DroneStatusReport> drones;
+    private Map<String, FaultType> liveFaults;
 
     public RenderPanel(int scale) {
         this.scale = scale;
         setBackground(Color.WHITE);
         setOpaque(true);
         drones = new HashMap<>();
+        liveFaults = new HashMap<>();
     }
 
     public void setZones(List<Zone> zones) {
@@ -130,29 +137,31 @@ public class RenderPanel extends JPanel {
     }
 
     public void paintDrone(Graphics2D g2d, DroneStatusReport drone) {
+        if (zones == null || drone.currentZoneId < 0 || drone.currentZoneId >= zones.size()) {
+            return;
+        }
+
         double actualScale = scale / 100.0;
         Point location = zones.get(drone.currentZoneId).returnMidPoint();
         int x = (int) (location.getX() * actualScale);
         int y = (int) (location.getY() * actualScale);
+        FaultType liveFault = liveFaults.get(drone.droneId);
+        int diameter = (int) (50 * actualScale);
 
         // draw drone as a circle
-        switch (drone.state) {
-            case DROPPING_AGENT -> {
-                g2d.setColor(Color.BLUE);
-            }
-            case null, default -> {
-                g2d.setColor(droneColor);
-            }
-        }
-        int diameter = (int) (50 * actualScale);
+        g2d.setColor(droneFillColor(drone.state));
         g2d.fillOval(x - diameter / 2, y - diameter / 2, diameter, diameter);
 
-        // draw drone "ID"
+        if (liveFault == FaultType.CORRUPTED_MESSAGE) {
+            g2d.setColor(CORRUPTED_MESSAGE_RING);
+            g2d.setStroke(new BasicStroke(Math.max(2f, (float) (4 * actualScale))));
+            int ringDiameter = diameter + Math.max(10, (int) (12 * actualScale));
+            g2d.drawOval(x - ringDiameter / 2, y - ringDiameter / 2, ringDiameter, ringDiameter);
+        }
 
+        // draw drone label
         g2d.setColor(Color.BLACK);
-
-
-        g2d.drawString(drone.droneId + ": " + drone.state.toString(), x + 8, y - 8); // Draw a label near the drone with its current status
+        g2d.drawString(drone.droneId + ": " + droneLabel(drone, liveFault), x + 8, y - 8);
     }
 
     public void setScale(int scale) {
@@ -163,7 +172,44 @@ public class RenderPanel extends JPanel {
         drones.put(status.droneId, status);
     }
 
+    public boolean showDroneFault(String droneId, FaultType fault) {
+        if (droneId == null || droneId.isBlank() || fault == null || fault == FaultType.NONE) {
+            return false;
+        }
+
+        FaultType previous = liveFaults.put(droneId, fault);
+        return previous != fault;
+    }
+
+    public boolean clearDroneFault(String droneId) {
+        return liveFaults.remove(droneId) != null;
+    }
+
     public void updateZone(int ZoneID, FireEvent fire) {
         zones.get(ZoneID).setFire(fire);
+    }
+
+    private Color droneFillColor(DroneOperationState state) {
+        if (state == DroneOperationState.WAITING_RETRY) {
+            return PACKET_LOSS_COLOR;
+        }
+
+        if (state == DroneOperationState.DROPPING_AGENT) {
+            return DROPPING_AGENT_COLOR;
+        }
+
+        return DEFAULT_DRONE_COLOR;
+    }
+
+    private String droneLabel(DroneStatusReport drone, FaultType liveFault) {
+        if (liveFault == FaultType.CORRUPTED_MESSAGE) {
+            return "CORRUPTED MSG";
+        }
+
+        if (drone.state == DroneOperationState.WAITING_RETRY) {
+            return "PACKET LOSS / RETRY";
+        }
+
+        return drone.state.toString();
     }
 }

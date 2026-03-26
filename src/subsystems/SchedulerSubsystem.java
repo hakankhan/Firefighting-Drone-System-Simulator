@@ -4,6 +4,7 @@ import gui.GUI;
 import io.ZoneCsvReader;
 import model.DroneOperationState;
 import model.DroneStatusReport;
+import model.FaultType;
 import model.FireEvent;
 import model.Message;
 import model.MessageType;
@@ -297,6 +298,7 @@ public class SchedulerSubsystem implements Runnable {
 
         record.assignedEvent = pendingAssignment.fireEvent;
         record.reroutePending = false;
+        clearLiveFaultMarker(pendingAssignment.droneId, pendingAssignment.fireEvent);
         logEvent("ACK_RECEIVED", pendingAssignment.fireId, pendingAssignment.droneId,
                 "retryCount=" + pendingAssignment.retryCount);
         pendingAssignment = null;
@@ -431,6 +433,7 @@ public class SchedulerSubsystem implements Runnable {
         return Math.abs(toZone - fromZone);
     }
 
+    // Method to check if the assignment acknowledgement that we should receive from drone is taking too long to get (due to packet loss fault)
     private void startTimeoutWatcher() {
         timeoutWatcherThread = new Thread(() -> {
             while (running && !Thread.currentThread().isInterrupted()) {
@@ -477,6 +480,7 @@ public class SchedulerSubsystem implements Runnable {
                 System.out.println("[SCHEDULER] Cannot retry ASSIGN to " + pendingAssignment.droneId + ": address unknown.");
                 return;
             }
+            showLiveFaultMarker(pendingAssignment.droneId, pendingAssignment.fireEvent);
             t.send(pendingAssignment.droneAddress,
                     new Message(MessageType.ASSIGN, pendingAssignment.fireId, "SCHEDULER", pendingAssignment.fireEvent));
             System.out.println("[SCHEDULER] Sent ASSIGN for " + pendingAssignment.fireId + " to "
@@ -489,6 +493,7 @@ public class SchedulerSubsystem implements Runnable {
         record.assignedEvent = null;
         record.reroutePending = false;
         record.unreachable = true;
+        clearLiveFaultMarker(pendingAssignment.droneId, pendingAssignment.fireEvent);
         logEvent("DRONE_MARKED_UNREACHABLE", pendingAssignment.fireId, pendingAssignment.droneId,
                 "retryCount=" + pendingAssignment.retryCount);
         queue.addFirst(pendingAssignment.fireEvent);
@@ -512,6 +517,22 @@ public class SchedulerSubsystem implements Runnable {
         String suffix = (detail == null || detail.isBlank()) ? "" : " " + detail;
         System.out.println("[" + timestamp + "] [SCHEDULER] " + eventName
                 + " fireId=" + fireId + " droneId=" + droneId + suffix);
+    }
+
+    private void showLiveFaultMarker(String droneId, FireEvent event) {
+        if (gui == null || event == null || event.faultType != FaultType.CORRUPTED_MESSAGE) {
+            return;
+        }
+
+        gui.showDroneFault(droneId, FaultType.CORRUPTED_MESSAGE);
+    }
+
+    private void clearLiveFaultMarker(String droneId, FireEvent event) {
+        if (gui == null || event == null || event.faultType != FaultType.CORRUPTED_MESSAGE) {
+            return;
+        }
+
+        gui.clearDroneFault(droneId);
     }
 
     public static void main(String[] args) {
