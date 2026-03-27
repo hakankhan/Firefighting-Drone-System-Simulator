@@ -15,8 +15,11 @@ import java.util.Map;
 public class RenderPanel extends JPanel {
     private static final Color PACKET_LOSS_COLOR = new Color(245, 166, 35);
     private static final Color CORRUPTED_MESSAGE_RING = new Color(214, 69, 65);
+
     private static final Color DEFAULT_DRONE_COLOR = Color.RED;
     private static final Color DROPPING_AGENT_COLOR = Color.BLUE;
+    private static final Color STUCK_COLOR = Color.DARK_GRAY;
+    private static final Color NOZZLE_JAMMED_COLOR = Color.MAGENTA;
     private int scale;
     private List<Zone> zones;
 
@@ -190,15 +193,23 @@ public class RenderPanel extends JPanel {
     }
 
     private Color droneFillColor(DroneOperationState state) {
-        if (state == DroneOperationState.WAITING_RETRY) {
-            return PACKET_LOSS_COLOR;
+        switch (state){
+            case WAITING_RETRY -> {
+                return PACKET_LOSS_COLOR;
+            }
+            case DROPPING_AGENT -> {
+                return DROPPING_AGENT_COLOR;
+            }
+            case STUCK -> {
+                return STUCK_COLOR;
+            }
+            case NOZZLE_JAMMED -> {
+                return NOZZLE_JAMMED_COLOR;
+            }
+            default -> {
+                return DEFAULT_DRONE_COLOR;
+            }
         }
-
-        if (state == DroneOperationState.DROPPING_AGENT) {
-            return DROPPING_AGENT_COLOR;
-        }
-
-        return DEFAULT_DRONE_COLOR;
     }
 
     private String droneLabel(DroneStatusReport drone, FaultType liveFault) {

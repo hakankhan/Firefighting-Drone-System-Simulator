@@ -12,7 +12,7 @@ SYSC-3303:G1
   Worked on: Updating three subsystems to run as separate processes, added multi-drone functionality, added/updated subsystem tests
 
 - Hakan Khan – 101237616  
-  Worked on: GUI components, GUI updates for drone state + active incidents, Sequence Diagrams  
+  Worked on: GUI components, GUI updates for drone state + active incidents, Sequence Diagrams, faults: nozzle jammed, drone stuck
 
 - Random Hygaard – 101273397  
   Worked on:

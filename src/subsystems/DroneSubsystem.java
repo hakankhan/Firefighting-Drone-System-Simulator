@@ -33,6 +33,7 @@ public class DroneSubsystem implements Runnable {
     private static final double CRUISE_SPEED_MPS = 15.67;
     private static final double NOZZLE_OPEN_SECONDS = 0.30;
     private static final double DROP_RATE_LPS = 0.67;
+    private boolean isNozzleJammed = false;
     private static final File DEFAULT_ZONE_INPUT = new File("data/Sample_zone_file.csv");
 
     public enum DroneStatus {
@@ -41,7 +42,9 @@ public class DroneSubsystem implements Runnable {
         EN_ROUTE("En Route", DroneOperationState.EN_ROUTE),
         DROPPING_AGENT("Dropping Agent", DroneOperationState.DROPPING_AGENT),
         RETURNING_TO_BASE("Returning To Base", DroneOperationState.RETURNING_TO_BASE),
-        REFILLING("Refilling", DroneOperationState.REFILLING);
+        REFILLING("Refilling", DroneOperationState.REFILLING),
+        STUCK("Stuck", DroneOperationState.STUCK),
+        NOZZLE_JAMMED("Nozzle Jammed", DroneOperationState.NOZZLE_JAMMED);
 
         private final String label;
         private final DroneOperationState operationState;
@@ -110,6 +113,9 @@ public class DroneSubsystem implements Runnable {
         public DroneState step(DroneSubsystem drone) throws IOException, InterruptedException {
             if (drone.activeEvent == null) {
                 return new IdleState();
+            }
+            if (drone.activeEvent.faultType == FaultType.DRONE_STUCK_MID_FLIGHT){
+                return new StuckState();
             }
 
             drone.applyPendingRouteCommands();
@@ -193,6 +199,10 @@ public class DroneSubsystem implements Runnable {
                 return new IdleState();
             }
 
+            if (drone.isNozzleJammed){
+                return new NozzleStuckState();
+            }
+
             double drop = Math.min(drone.remainingLitresForEvent, drone.currentLitres);
             double dropSeconds = NOZZLE_OPEN_SECONDS + (drop / DROP_RATE_LPS);
 
@@ -226,6 +236,19 @@ public class DroneSubsystem implements Runnable {
         @Override
         public DroneStatus status() {
             return DroneStatus.DROPPING_AGENT;
+        }
+    }
+
+    private static class NozzleStuckState implements DroneState{
+        @Override
+        public DroneState step(DroneSubsystem drone) throws IOException, InterruptedException {
+            drone.sleepSeconds(2);
+            return new ReturningToBaseState(new RefillAtBaseState(new EnRouteState()));
+        }
+
+        @Override
+        public DroneStatus status() {
+            return DroneStatus.NOZZLE_JAMMED;
         }
     }
 
@@ -268,6 +291,18 @@ public class DroneSubsystem implements Runnable {
         @Override
         public DroneStatus status() {
             return DroneStatus.REFILLING;
+        }
+    }
+
+    private static class StuckState implements DroneState{
+        @Override
+        public DroneState step(DroneSubsystem drone) throws IOException {
+            return this;
+        }
+
+        @Override
+        public DroneStatus status() {
+            return DroneStatus.STUCK;
         }
     }
 
@@ -424,6 +459,9 @@ public class DroneSubsystem implements Runnable {
         FireEvent previousEvent = this.activeEvent;
         this.activeEvent = event;
         this.remainingLitresForEvent = event.severity.litres;
+        if (activeEvent.faultType == FaultType.NOZZLE_JAMMED){
+            isNozzleJammed = true;
+        }
 
         if (messageType == MessageType.REROUTE && previousEvent != null) {
             System.out.println("[DRONE " + droneId + "] Rerouted from " + previousEvent.id + " to " + event.id);
@@ -472,6 +510,7 @@ public class DroneSubsystem implements Runnable {
     }
 
     private void refillAtBase() {
+        isNozzleJammed = false;
         currentLitres = CAPACITY_LITRES;
         System.out.printf("[DRONE %s] Refilled at BASE to %.2fL%n", droneId, currentLitres);
     }
@@ -551,22 +590,6 @@ public class DroneSubsystem implements Runnable {
             commandListenerThread.interrupt();
         }
         t.close();
-    }
-
-    public Point getLocation() {
-        return new Point(location);
-    }
-
-    public Point getDestination() {
-        return new Point(destination);
-    }
-
-    public double getCurrentLitres() {
-        return currentLitres;
-    }
-
-    public DroneStatus getStatus() {
-        return status;
     }
 
     public static void main(String[] args) {

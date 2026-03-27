@@ -6,5 +6,7 @@ public enum DroneOperationState {
     EN_ROUTE,
     DROPPING_AGENT,
     RETURNING_TO_BASE,
-    REFILLING
+    REFILLING,
+    STUCK,
+    NOZZLE_JAMMED
 }
