@@ -229,7 +229,7 @@ Test Classes:
 - IncidentCsvReaderTest
 - DroneSubsystemTest
 - FireIncidentSubsystemTest
-- SchedulerSubsystemFsmTest
+- SchedulerSubsystemTest
 - MessageCodecTest
 - UdpTransportTest
 
@@ -249,6 +249,4 @@ Terminal output will display test pass/fail results for each class.
 
 1. In-memory transport simulates message passing.
 2. State Pattern is used for both Scheduler and Drone.
-3. Scheduling logic is structured for extension to multiple drones.
 4. GUI reflects real-time drone state and active incident count.
-5. The system is designed to scale in Iteration 3 to support multiple drones and throughput optimization.
