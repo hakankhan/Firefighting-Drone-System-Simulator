@@ -894,7 +894,8 @@ public class SchedulerSubsystem implements Runnable {
 
         if (event.faultType == FaultType.CORRUPTED_MESSAGE || event.faultType == FaultType.PACKET_LOSS) {
             gui.showDroneFault(droneId, event.faultType);
-            transientFaultExpiryMillis.put(droneId, System.currentTimeMillis() + 2000L);
+            long durationMillis = event.faultType == FaultType.PACKET_LOSS ? 8000L : 3000L;
+            transientFaultExpiryMillis.put(droneId, System.currentTimeMillis() + durationMillis);
         }
     }
 
@@ -904,8 +905,7 @@ public class SchedulerSubsystem implements Runnable {
         }
 
         if (event.faultType == FaultType.CORRUPTED_MESSAGE || event.faultType == FaultType.PACKET_LOSS) {
-            gui.clearDroneFault(droneId);
-            transientFaultExpiryMillis.remove(droneId);
+            return;
         }
     }
 

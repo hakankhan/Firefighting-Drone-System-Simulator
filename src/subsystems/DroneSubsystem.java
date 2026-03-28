@@ -35,6 +35,10 @@ public class DroneSubsystem implements Runnable {
     private static final double CRUISE_SPEED_MPS = 15.67;
     private static final double NOZZLE_OPEN_SECONDS = 0.30;
     private static final double DROP_RATE_LPS = 0.67;
+    private static final double PACKET_LOSS_TOTAL_SECONDS = 8.0;
+    private static final double PACKET_LOSS_BLACKOUT_SECONDS = 3.0;
+    private static final double PACKET_LOSS_SLOW_FACTOR = 0.35;
+    private static final double CORRUPTED_MOVEMENT_STOP_SECONDS = 3.0;
     private static final long LOOP_SLEEP_MS = 50L;
     private static final File DEFAULT_ZONE_INPUT = new File("data/Sample_zone_file.csv");
 
@@ -383,6 +387,11 @@ public class DroneSubsystem implements Runnable {
     private FaultType pausedFault = FaultType.NONE;
     private double pausedFaultRemainingSeconds;
     private FireEvent pendingFaultEvent;
+    private boolean packetLossDisruptionActive;
+    private double packetLossRemainingSeconds;
+    private double packetLossBlackoutRemainingSeconds;
+    private boolean corruptedMovementPauseActive;
+    private double corruptedMovementPauseRemainingSeconds;
     private double posX = BASE_LOCATION.getX();
     private double posY = BASE_LOCATION.getY();
     private double destX = BASE_LOCATION.getX();
@@ -566,9 +575,17 @@ public class DroneSubsystem implements Runnable {
                     return new NozzleStuckState();
                 }
             }
-            case PACKET_LOSS, CORRUPTED_MESSAGE -> {
-                pendingFaultEvent = null;
-                pauseForFault(fault, 2.0);
+            case PACKET_LOSS -> {
+                if (defaultState instanceof EnRouteState || defaultState instanceof ReturningToBaseState) {
+                    pendingFaultEvent = null;
+                    activatePacketLossDisruption();
+                }
+            }
+            case CORRUPTED_MESSAGE -> {
+                if (defaultState instanceof EnRouteState || defaultState instanceof ReturningToBaseState) {
+                    pendingFaultEvent = null;
+                    activateCorruptedMovementPause();
+                }
             }
             case NONE -> {
                 pendingFaultEvent = null;
@@ -606,7 +623,7 @@ public class DroneSubsystem implements Runnable {
             return false;
         }
         packetLossSimulatedFireId = activeEvent.id;
-        pauseForFault(FaultType.PACKET_LOSS, 2.0);
+        activatePacketLossDisruption();
         System.out.println("[DRONE " + droneId + "] PACKET_LOSS triggered for event " + activeEvent.id
                 + ". Dropping first ASSIGN_ACK.");
         return true;
@@ -634,6 +651,12 @@ public class DroneSubsystem implements Runnable {
             return false;
         }
 
+        double effectiveElapsedSeconds = applyCorruptedMovementPause(elapsedSeconds);
+        effectiveElapsedSeconds = applyPacketLossDisruption(effectiveElapsedSeconds);
+        if (effectiveElapsedSeconds <= 0.0) {
+            return false;
+        }
+
         double dx = destX - posX;
         double dy = destY - posY;
         double distance = Math.sqrt(dx * dx + dy * dy);
@@ -645,7 +668,7 @@ public class DroneSubsystem implements Runnable {
             return true;
         }
 
-        double travelDistance = CRUISE_SPEED_MPS * elapsedSeconds;
+        double travelDistance = CRUISE_SPEED_MPS * effectiveElapsedSeconds;
         if (travelDistance >= distance) {
             posX = destX;
             posY = destY;
@@ -680,6 +703,72 @@ public class DroneSubsystem implements Runnable {
     private synchronized void pauseForFault(FaultType faultType, double seconds) {
         pausedFault = faultType == null ? FaultType.NONE : faultType;
         pausedFaultRemainingSeconds = Math.max(pausedFaultRemainingSeconds, seconds);
+    }
+
+    private void activatePacketLossDisruption() {
+        packetLossDisruptionActive = true;
+        packetLossRemainingSeconds = Math.max(packetLossRemainingSeconds, PACKET_LOSS_TOTAL_SECONDS);
+        packetLossBlackoutRemainingSeconds = Math.max(packetLossBlackoutRemainingSeconds, PACKET_LOSS_BLACKOUT_SECONDS);
+    }
+
+    private void activateCorruptedMovementPause() {
+        corruptedMovementPauseActive = true;
+        corruptedMovementPauseRemainingSeconds =
+                Math.max(corruptedMovementPauseRemainingSeconds, CORRUPTED_MOVEMENT_STOP_SECONDS);
+    }
+
+    private double applyCorruptedMovementPause(double elapsedSeconds) {
+        if (!corruptedMovementPauseActive || elapsedSeconds <= 0.0) {
+            return elapsedSeconds;
+        }
+
+        double blocked = Math.min(elapsedSeconds, corruptedMovementPauseRemainingSeconds);
+        corruptedMovementPauseRemainingSeconds -= blocked;
+        double remaining = elapsedSeconds - blocked;
+
+        if (corruptedMovementPauseRemainingSeconds <= EPSILON) {
+            corruptedMovementPauseActive = false;
+            corruptedMovementPauseRemainingSeconds = 0.0;
+            System.out.println("[DRONE " + droneId + "] CORRUPTED_MESSAGE cleared. Resuming route.");
+        }
+
+        return remaining;
+    }
+
+    private double applyPacketLossDisruption(double elapsedSeconds) {
+        if (!packetLossDisruptionActive || elapsedSeconds <= 0.0) {
+            return elapsedSeconds;
+        }
+
+        double remaining = elapsedSeconds;
+        double effective = 0.0;
+
+        if (packetLossBlackoutRemainingSeconds > EPSILON) {
+            double blackoutSlice = Math.min(remaining, packetLossBlackoutRemainingSeconds);
+            packetLossBlackoutRemainingSeconds -= blackoutSlice;
+            packetLossRemainingSeconds -= blackoutSlice;
+            remaining -= blackoutSlice;
+        }
+
+        if (remaining > EPSILON && packetLossRemainingSeconds > EPSILON) {
+            double degradedSlice = Math.min(remaining, packetLossRemainingSeconds);
+            effective += degradedSlice * PACKET_LOSS_SLOW_FACTOR;
+            packetLossRemainingSeconds -= degradedSlice;
+            remaining -= degradedSlice;
+        }
+
+        if (remaining > EPSILON) {
+            effective += remaining;
+        }
+
+        if (packetLossRemainingSeconds <= EPSILON) {
+            packetLossDisruptionActive = false;
+            packetLossRemainingSeconds = 0.0;
+            packetLossBlackoutRemainingSeconds = 0.0;
+            System.out.println("[DRONE " + droneId + "] PACKET_LOSS cleared. Navigation restored.");
+        }
+
+        return effective;
     }
 
     private synchronized boolean consumeFaultPause(double elapsedSeconds) {
