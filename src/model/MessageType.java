@@ -15,5 +15,6 @@ public enum MessageType {
     DRONE_ARRIVED,    // Drone -> Scheduler (drone reached assigned zone)
     DRONE_AVAILABLE,  // Optional push-style availability signal
     DRONE_STATUS,     // Drone -> Scheduler status/telemetry update
-    SHUTDOWN          // Scheduler -> Drone graceful shutdown
+    SHUTDOWN,         // Scheduler -> Drone graceful shutdown
+    SPEED_CHANGE      // Scheduler -> Drones, change simulation speed
 }

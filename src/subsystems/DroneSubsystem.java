@@ -455,14 +455,6 @@ public class DroneSubsystem implements Runnable {
 
     private boolean positionDirty;
 
-    public void setSimulationSpeed(int speed) {
-        synchronized (speedLock) {
-            simulationSpeed = Math.max(0, speed);
-            if (simulationSpeed > 0) {
-                speedLock.notifyAll();
-            }
-        }
-    }
 
     private void startCommandListener() {
         commandListenerThread = new Thread(() -> {
@@ -479,6 +471,13 @@ public class DroneSubsystem implements Runnable {
                     }
 
                     Message message = received.message;
+
+                    if (message.type == MessageType.SPEED_CHANGE) {
+                        simulationSpeed = message.speed;
+                        System.out.println("[DRONE " + droneId + "] Speed updated from scheduler: " + simulationSpeed);
+                        continue;
+                    }
+
                     if (message.type == MessageType.ASSIGN
                             || message.type == MessageType.ASSIGNMENT
                             || message.type == MessageType.REROUTE
@@ -800,14 +799,7 @@ public class DroneSubsystem implements Runnable {
             return 10_000.0;
         }
 
-        int speedSnapshot;
-        synchronized (speedLock) {
-            while (simulationSpeed == 0) {
-                speedLock.wait();
-            }
-            speedSnapshot = simulationSpeed;
-        }
-        return elapsedRealSeconds * speedSnapshot / simulationTimeScale;
+        return elapsedRealSeconds * simulationSpeed / simulationTimeScale;
     }
 
     private void markPositionDirty() {

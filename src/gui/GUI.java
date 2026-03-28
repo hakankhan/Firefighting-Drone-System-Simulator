@@ -34,7 +34,7 @@ public class GUI {
             this.setBorder(BorderFactory.createLineBorder(Color.BLACK, 2));
 
             // make the speed slider
-            speedSlider = new JSlider(0, 10, speed);
+            speedSlider = new JSlider(0, 50, speed);
             speedSliderLabel = new JLabel("Speed: " + speed);
 
             // make the scale slider
@@ -73,6 +73,19 @@ public class GUI {
                     renderer.repaint();
                 }
             });
+
+            // update the speed when slider is released, currently broken
+            speedSlider.addChangeListener(e -> {
+                if (!speedSlider.getValueIsAdjusting()) {
+                    speed = speedSlider.getValue();
+                    if (speed > 0) {
+                        speedSliderLabel.setText("Speed: " + speed);
+                    } else {
+                        speedSliderLabel.setText("Paused ");
+                    }
+                }
+            });
+
         }
     }
 
@@ -105,28 +118,8 @@ public class GUI {
 
 
             frame.setVisible(true);
-
-//            // update the speed when slider is released, currently broken
-//            speedSlider.addChangeListener(e -> {
-//                if (!speedSlider.getValueIsAdjusting()) {
-//                    speed = speedSlider.getValue();
-//                    if (speed > 0) {
-//                        speedSliderLabel.setText("Speed: " + speed);
-//                    } else {
-//                        speedSliderLabel.setText("Paused ");
-//                    }
-//                    clock.setSpeed(speed);
-////                    synchronized (drones) {
-////                        for (DroneSubsystem d : drones) {
-////                            d.setSimulationSpeed(speed);
-////                        }
-////                    }
-//
-//                }
-//            });
-
             // Pull the active fires and the drone state every 200ms
-            Timer uiRefreshTimer = new Timer(200, e -> {
+            Timer uiRefreshTimer = new Timer(100, e -> {
                 renderer.repaint();
             });
             uiRefreshTimer.start();
@@ -188,5 +181,9 @@ public class GUI {
     public void showAllFiresExtinguished() {
         control.completionLabel.setText("All fires have been extinguished");
         control.log.append("All fires have been extinguished\n----\n");
+    }
+
+    public int getSpeed() {
+        return speed;
     }
 }

@@ -7,21 +7,26 @@ public class Message {
     public final String senderId;
     public final FireEvent fireEvent;
     public final DroneStatusReport droneStatus;
+    public final Integer speed;
+
+    public Message(MessageType type, int speed) {
+        this(type, null, null, null, null, speed);
+    }
 
     public Message(MessageType type, String correlationId, FireEvent fireEvent) {
-        this(type, correlationId, null, fireEvent, null);
+        this(type, correlationId, null, fireEvent, null, null);
     }
 
     public Message(MessageType type, String correlationId, String senderId, FireEvent fireEvent) {
-        this(type, correlationId, senderId, fireEvent, null);
+        this(type, correlationId, senderId, fireEvent, null, null);
     }
 
     public Message(MessageType type, String correlationId, String senderId, DroneStatusReport droneStatus) {
-        this(type, correlationId, senderId, null, droneStatus);
+        this(type, correlationId, senderId, null, droneStatus, null);
     }
 
     public Message(MessageType type, String correlationId, String senderId, FireEvent fireEvent,
-                   DroneStatusReport droneStatus) {
+                   DroneStatusReport droneStatus, Integer speed) {
         if (fireEvent != null && droneStatus != null) {
             throw new IllegalArgumentException("Message cannot contain both fireEvent and droneStatus");
         }
@@ -30,5 +35,6 @@ public class Message {
         this.senderId = senderId;
         this.fireEvent = fireEvent;
         this.droneStatus = droneStatus;
+        this.speed = speed;
     }
 }

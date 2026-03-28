@@ -144,6 +144,7 @@ public class SchedulerSubsystem implements Runnable {
     private boolean fireEventStreamStarted;
     private long lastSimulationTickNanos = -1L;
     private final Map<String, Long> transientFaultExpiryMillis = new HashMap<>();
+    private int simulationSpeed = 1;
 
     public SchedulerSubsystem(Transport t, File zoneInput) {
         this(t, zoneInput, null, DEFAULT_ASSIGN_ACK_TIMEOUT_MS);
@@ -172,7 +173,7 @@ public class SchedulerSubsystem implements Runnable {
             startTimeoutWatcher();
             startListener();
 
-        while (running && !Thread.currentThread().isInterrupted()) {
+            while (running && !Thread.currentThread().isInterrupted()) {
                 drainInboundMessages();
                 clearExpiredFaultMarkers();
                 tickSimulationClock();
@@ -588,7 +589,16 @@ public class SchedulerSubsystem implements Runnable {
             return;
         }
 
-        currentSimulationTime = currentSimulationTime.plusNanos(elapsedNanos);
+        if (gui != null && simulationSpeed != gui.getSpeed()) {
+            simulationSpeed = gui.getSpeed();
+            Message speedMsg = new Message(MessageType.SPEED_CHANGE, simulationSpeed);
+
+            for (DroneRecord record : drones.values()) {
+                t.send(record.address, speedMsg);
+            }
+        }
+
+        currentSimulationTime = currentSimulationTime.plusNanos(elapsedNanos * simulationSpeed);
         lastSimulationTickNanos = now;
         if (gui != null) {
             gui.updateSimulationTime(currentSimulationTime);
