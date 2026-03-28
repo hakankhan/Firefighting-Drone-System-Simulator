@@ -181,6 +181,14 @@ public class RenderPanel extends JPanel {
         drones.put(status.droneId, status);
     }
 
+    public boolean removeDrone(String droneId) {
+        if (droneId == null || droneId.isBlank()) {
+            return false;
+        }
+        liveFaults.remove(droneId);
+        return drones.remove(droneId) != null;
+    }
+
     public boolean showDroneFault(String droneId, FaultType fault) {
         if (droneId == null || droneId.isBlank() || fault == null || fault == FaultType.NONE) {
             return false;

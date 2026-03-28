@@ -348,13 +348,7 @@ public class DroneSubsystem implements Runnable {
     private static class StuckState implements DroneState {
         @Override
         public DroneState step(DroneSubsystem drone, double elapsedSeconds) {
-            Message command;
-            while ((command = drone.schedulerCommands.poll()) != null) {
-                if (command.type == MessageType.SHUTDOWN) {
-                    drone.requestShutdown();
-                    break;
-                }
-            }
+            drone.requestShutdown();
             return this;
         }
 

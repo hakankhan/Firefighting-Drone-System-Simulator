@@ -147,6 +147,13 @@ public class GUI {
         }
     }
 
+    public void removeDrone(String droneId) {
+        if (renderer.removeDrone(droneId)) {
+            lastDroneLogState.remove(droneId);
+            control.log.append(droneId + " Removed\n----\n");
+        }
+    }
+
 
     public void setZones(List<Zone> zones) {
         renderer.setZones(zones);

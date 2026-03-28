@@ -717,6 +717,13 @@ public class SchedulerSubsystem implements Runnable {
         }
 
         shutdownIssued = true;
+        if (gui != null) {
+            for (DroneRecord record : drones.values()) {
+                if (record.unreachable) {
+                    gui.removeDrone(record.droneId);
+                }
+            }
+        }
         for (DroneRecord record : drones.values()) {
             if (record.address == null) {
                 continue;
