@@ -18,6 +18,7 @@ public class MessageCodec {
     private static final String PAYLOAD_NONE = "NONE";
     private static final String PAYLOAD_FIRE_EVENT = "FIRE_EVENT";
     private static final String PAYLOAD_DRONE_STATUS = "DRONE_STATUS";
+    private static final String PAYLOAD_SPEED = "SPEED";
     private static final String NULL_VALUE = "null";
     private static final DateTimeFormatter LOG_TIME_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss.SSS");
     private static final Set<String> CORRUPTED_ASSIGNMENTS_SENT = new HashSet<>();
@@ -28,6 +29,10 @@ public class MessageCodec {
         }
 
         if (message.fireEvent == null) {
+            if (message.speed != null) {
+                return message.type + "|" + encodeNullable(message.correlationId) + "|"
+                        + encodeNullable(message.senderId) + "|" + PAYLOAD_SPEED + "|" + message.speed;
+            }
             if (message.droneStatus == null) {
                 return message.type + "|" + message.correlationId + "|" + message.senderId + "|" + PAYLOAD_NONE;
             }
@@ -125,6 +130,12 @@ public class MessageCodec {
                             Integer.parseInt(fields.length == 14 ? fields[13] : fields[12])
                     );
                     return new Message(messageType, correlationId, senderId, droneStatus);
+                }
+                case PAYLOAD_SPEED -> {
+                    if (fields.length != 5) {
+                        throw new IllegalArgumentException("Invalid SPEED payload message length: " + fields.length);
+                    }
+                    return new Message(messageType, Integer.parseInt(fields[4]));
                 }
                 default -> throw new IllegalArgumentException("Invalid payload type: " + payloadType);
             }

@@ -594,6 +594,9 @@ public class SchedulerSubsystem implements Runnable {
             Message speedMsg = new Message(MessageType.SPEED_CHANGE, simulationSpeed);
 
             for (DroneRecord record : drones.values()) {
+                if (record.address == null) {
+                    continue;
+                }
                 t.send(record.address, speedMsg);
             }
         }

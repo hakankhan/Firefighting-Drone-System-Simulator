@@ -51,7 +51,7 @@ public class GUI {
             logScroll.setPreferredSize(new Dimension(200, 400));
 
             // setup clock
-            clock = new Clock(speed);
+            clock = new Clock();
             this.add(clock);
             this.add(speedSliderLabel);
             this.add(speedSlider);
@@ -74,7 +74,7 @@ public class GUI {
                 }
             });
 
-            // update the speed when slider is released, currently broken
+            // update speed when slider is released
             speedSlider.addChangeListener(e -> {
                 if (!speedSlider.getValueIsAdjusting()) {
                     speed = speedSlider.getValue();
@@ -118,7 +118,6 @@ public class GUI {
 
 
             frame.setVisible(true);
-            // Pull the active fires and the drone state every 200ms
             Timer uiRefreshTimer = new Timer(100, e -> {
                 renderer.repaint();
             });

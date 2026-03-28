@@ -473,6 +473,9 @@ public class DroneSubsystem implements Runnable {
                     Message message = received.message;
 
                     if (message.type == MessageType.SPEED_CHANGE) {
+                        if (message.speed == null) {
+                            continue;
+                        }
                         simulationSpeed = message.speed;
                         System.out.println("[DRONE " + droneId + "] Speed updated from scheduler: " + simulationSpeed);
                         continue;
