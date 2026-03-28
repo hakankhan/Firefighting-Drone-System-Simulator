@@ -6,7 +6,8 @@ SYSC-3303:G1
 ## Students
 
 - Aarjav Mitkari – 101268372  
-  Worked on: Scheduler state machine, scheduling logic, unit tests (FSM), Class diagram, State machine diagram
+  Worked on: Implemented Packet_loss and Corrupted_Msg (adding new states and connecting their flow), Worked on State machine diagrams,
+  fixed bugs concerning stuck drone and its termination during simulation, added functionality for Standby (Idle) Drone Takeover
 
 - Fareed El Bokl – 101256495  
   Worked on: Fix bugs concerning drone travel speed, and drones not returning to base after program completion, updated/added tests, added initial Fault infrastructure
