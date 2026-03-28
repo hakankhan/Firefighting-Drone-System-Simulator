@@ -392,7 +392,7 @@ public class SchedulerSubsystemTest {
                             "DRONE-1",
                             "DRONE-1",
                             new DroneStatusReport("DRONE-1", DroneOperationState.STUCK, 1, 1, 10.0, 5.0,
-                                    "FIRE-STUCK", Severity.Low, 0)
+                                    "FIRE-STUCK", Severity.Low, 0, 0)
                     ));
 
             ReceivedMessage reassigned = backupDroneTransport.receive();
@@ -420,7 +420,7 @@ public class SchedulerSubsystemTest {
                 droneId,
                 droneId,
                 new DroneStatusReport(droneId, DroneOperationState.IDLE, currentZone, currentZone,
-                        currentZone == 0 ? 50.0 : currentZone * 10.0, 5.0, null, null, completedCount)
+                        currentZone == 0 ? 50.0 : currentZone * 10.0, 5.0, null, null, 0, completedCount)
         );
     }
 
@@ -439,6 +439,7 @@ public class SchedulerSubsystemTest {
                         5.0,
                         assignmentId,
                         severity,
+                        0,
                         completedCount
                 )
         );

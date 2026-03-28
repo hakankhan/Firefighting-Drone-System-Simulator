@@ -69,7 +69,8 @@ public class UdpTransportTest {
                     9.0,
                     "FIRE-2",
                     Severity.Moderate,
-                    4
+                    4,
+                    0
             );
             senderTransport.send(receiverAddress, new Message(MessageType.DRONE_STATUS, "DRONE-6001", "DRONE-6001", report));
 

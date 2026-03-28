@@ -49,7 +49,8 @@ public class MessageCodecTest {
                 9.25,
                 "FIRE-9",
                 Severity.Moderate,
-                2
+                2,
+                0
         );
         Message original = new Message(MessageType.DRONE_STATUS, "DRONE-6001", "DRONE-6001", report);
 
@@ -136,10 +137,11 @@ public class MessageCodecTest {
                 50.0,
                 null,
                 null,
+                0,
                 0
         );
 
         assertThrows(IllegalArgumentException.class,
-                () -> new Message(MessageType.DRONE_STATUS, "DRONE-6001", "DRONE-6001", fireEvent, report));
+                () -> new Message(MessageType.DRONE_STATUS, "DRONE-6001", "DRONE-6001", fireEvent));
     }
 }
