@@ -65,6 +65,8 @@ public class UdpTransportTest {
                     DroneOperationState.EN_ROUTE,
                     1,
                     2,
+                    11.0,
+                    9.0,
                     "FIRE-2",
                     Severity.Moderate,
                     4

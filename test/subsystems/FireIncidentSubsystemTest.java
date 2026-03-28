@@ -144,6 +144,44 @@ public class FireIncidentSubsystemTest {
         }
     }
 
+    @Test
+    public void fireSubsystem_terminatesAfterFireDetectedCompletes_only() throws Exception {
+        DatagramSocket schedulerSocket = new DatagramSocket(0);
+        DatagramSocket fireSocket = new DatagramSocket(0);
+
+        try {
+            schedulerSocket.setSoTimeout(SOCKET_TIMEOUT_MS);
+            fireSocket.setSoTimeout(SOCKET_TIMEOUT_MS);
+
+            UdpTransport schedulerTransport = new UdpTransport(schedulerSocket, new MessageCodec());
+            UdpTransport fireTransport = new UdpTransport(fireSocket, new MessageCodec());
+            TransportAddress schedulerAddress = addressFor(schedulerSocket);
+            TransportAddress fireAddress = addressFor(fireSocket);
+            File incidentsFile = makeIncidentsFile();
+
+            FireIncidentSubsystem fireSubsystem = new FireIncidentSubsystem(
+                    fireTransport,
+                    new IncidentCsvReader(),
+                    incidentsFile,
+                    schedulerAddress
+            );
+            Thread fireThread = new Thread(fireSubsystem, "FireIncidentSubsystemTest");
+            fireThread.start();
+
+            Message first = schedulerTransport.receive().message;
+            Message second = schedulerTransport.receive().message;
+
+            schedulerTransport.send(fireAddress,
+                    new Message(MessageType.COMPLETE, first.correlationId, "SCHEDULER", first.fireEvent));
+
+            fireThread.join(1000);
+            assertFalse(fireThread.isAlive(), "Fire subsystem thread should terminate after fire incidents complete");
+        } finally {
+            schedulerSocket.close();
+            fireSocket.close();
+        }
+    }
+
     private void finishFireSubsystem(UdpTransport schedulerTransport, TransportAddress fireAddress, Message firstMessage)
             throws Exception {
         Message second = schedulerTransport.receive().message;

@@ -45,6 +45,8 @@ public class MessageCodecTest {
                 DroneOperationState.EN_ROUTE,
                 1,
                 3,
+                12.5,
+                9.25,
                 "FIRE-9",
                 Severity.Moderate,
                 2
@@ -58,6 +60,8 @@ public class MessageCodecTest {
         assertEquals("DRONE-6001", decoded.droneStatus.droneId);
         assertEquals(DroneOperationState.EN_ROUTE, decoded.droneStatus.state);
         assertEquals(3, decoded.droneStatus.targetZoneId);
+        assertEquals(12.5, decoded.droneStatus.posX);
+        assertEquals(9.25, decoded.droneStatus.posY);
         assertEquals("FIRE-9", decoded.droneStatus.currentAssignmentId);
         assertEquals(Severity.Moderate, decoded.droneStatus.currentAssignmentSeverity);
         assertEquals(2, decoded.droneStatus.completedCount);
@@ -128,6 +132,8 @@ public class MessageCodecTest {
                 DroneOperationState.IDLE,
                 0,
                 0,
+                50.0,
+                50.0,
                 null,
                 null,
                 0

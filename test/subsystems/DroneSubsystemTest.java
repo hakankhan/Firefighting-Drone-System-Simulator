@@ -232,6 +232,128 @@ public class DroneSubsystemTest {
         }
     }
 
+    @Test
+    public void drone_nozzleJam_isClearedAfterBaseRefill_andDroneAcceptsNewAssignment() throws Exception {
+        DatagramSocket schedulerSocket = new DatagramSocket(0);
+        DatagramSocket droneSocket = new DatagramSocket(0);
+
+        try {
+            schedulerSocket.setSoTimeout(SOCKET_TIMEOUT_MS);
+
+            UdpTransport schedulerTransport = new UdpTransport(schedulerSocket, new MessageCodec());
+            UdpTransport droneTransport = new UdpTransport(droneSocket, new MessageCodec());
+            TransportAddress schedulerAddress = addressFor(schedulerSocket);
+            TransportAddress droneAddress = addressFor(droneSocket);
+            File zonesFile = makeZonesFile();
+
+            DroneSubsystem drone = new DroneSubsystem(droneTransport, zonesFile, schedulerAddress, "DRONE-TEST", 0.0);
+            Thread droneThread = new Thread(drone, "DroneTestThread");
+            droneThread.start();
+
+            schedulerTransport.receive();
+
+            FireEvent jammedEvent = new FireEvent(
+                    "FIRE-JAM",
+                    "14:03:15",
+                    1,
+                    EventType.FIRE_DETECTED,
+                    Severity.Low,
+                    FaultType.NOZZLE_JAMMED
+            );
+            schedulerTransport.send(droneAddress, new Message(MessageType.ASSIGN, jammedEvent.id, "SCHEDULER", jammedEvent));
+
+            receiveUntilType(schedulerTransport, MessageType.ASSIGN_ACK, 5);
+            ReceivedMessage jammed = receiveDroneStatus(schedulerTransport, DroneOperationState.NOZZLE_JAMMED, 1, 20);
+            assertEquals("FIRE-JAM", jammed.message.droneStatus.currentAssignmentId);
+
+            receiveUntilType(schedulerTransport, MessageType.COMPLETE, 20);
+
+            FireEvent nextEvent = new FireEvent("FIRE-NEXT", "14:04:00", 2, EventType.FIRE_DETECTED, Severity.Low);
+            schedulerTransport.send(droneAddress, new Message(MessageType.ASSIGN, nextEvent.id, "SCHEDULER", nextEvent));
+
+            ReceivedMessage nextAck = receiveUntilType(schedulerTransport, MessageType.ASSIGN_ACK, 10);
+            assertEquals("FIRE-NEXT", nextAck.message.correlationId);
+
+            ReceivedMessage nextComplete = receiveUntilType(schedulerTransport, MessageType.COMPLETE, 20);
+            assertEquals("FIRE-NEXT", nextComplete.message.correlationId);
+
+            stopThread(droneThread);
+        } finally {
+            schedulerSocket.close();
+            droneSocket.close();
+        }
+    }
+
+    @Test
+    public void drone_completesFireBeforeReturn_andEndsIdleAtBase() throws Exception {
+        DatagramSocket schedulerSocket = new DatagramSocket(0);
+        DatagramSocket droneSocket = new DatagramSocket(0);
+
+        try {
+            schedulerSocket.setSoTimeout(SOCKET_TIMEOUT_MS);
+
+            UdpTransport schedulerTransport = new UdpTransport(schedulerSocket, new MessageCodec());
+            UdpTransport droneTransport = new UdpTransport(droneSocket, new MessageCodec());
+            TransportAddress schedulerAddress = addressFor(schedulerSocket);
+            TransportAddress droneAddress = addressFor(droneSocket);
+            File zonesFile = makeZonesFile();
+
+            DroneSubsystem drone = new DroneSubsystem(droneTransport, zonesFile, schedulerAddress, "DRONE-TEST", 0.0);
+            Thread droneThread = new Thread(drone, "DroneTestThread");
+            droneThread.start();
+
+            schedulerTransport.receive();
+
+            FireEvent event = new FireEvent("FIRE-BASE", "14:03:15", 1, EventType.FIRE_DETECTED, Severity.Low);
+            schedulerTransport.send(droneAddress, new Message(MessageType.ASSIGN, event.id, "SCHEDULER", event));
+
+            receiveUntilType(schedulerTransport, MessageType.ASSIGN_ACK, 5);
+            ReceivedMessage complete = receiveUntilType(schedulerTransport, MessageType.COMPLETE, 20);
+            assertEquals("FIRE-BASE", complete.message.correlationId);
+
+            ReceivedMessage refilling = receiveDroneStatus(schedulerTransport, DroneOperationState.REFILLING, 0, 20);
+            assertEquals(0, refilling.message.droneStatus.currentZoneId);
+
+            ReceivedMessage idleAtBase = receiveDroneStatus(schedulerTransport, DroneOperationState.IDLE, 0, 20);
+            assertEquals("DRONE-TEST", idleAtBase.message.droneStatus.droneId);
+
+            stopThread(droneThread);
+        } finally {
+            schedulerSocket.close();
+            droneSocket.close();
+        }
+    }
+
+    @Test
+    public void drone_shutdownMessage_stopsSubsystem() throws Exception {
+        DatagramSocket schedulerSocket = new DatagramSocket(0);
+        DatagramSocket droneSocket = new DatagramSocket(0);
+
+        try {
+            schedulerSocket.setSoTimeout(SOCKET_TIMEOUT_MS);
+
+            UdpTransport schedulerTransport = new UdpTransport(schedulerSocket, new MessageCodec());
+            UdpTransport droneTransport = new UdpTransport(droneSocket, new MessageCodec());
+            TransportAddress schedulerAddress = addressFor(schedulerSocket);
+            TransportAddress droneAddress = addressFor(droneSocket);
+            File zonesFile = makeZonesFile();
+
+            DroneSubsystem drone = new DroneSubsystem(droneTransport, zonesFile, schedulerAddress, "DRONE-TEST", 0.0);
+            Thread droneThread = new Thread(drone, "DroneTestThread");
+            droneThread.start();
+
+            schedulerTransport.receive();
+            schedulerTransport.send(droneAddress,
+                    new Message(MessageType.SHUTDOWN, "DRONE-TEST", "SCHEDULER", (FireEvent) null));
+
+            droneThread.join(1000);
+            assertFalse(droneThread.isAlive(), "Drone thread should terminate after SHUTDOWN");
+        } finally {
+            schedulerSocket.close();
+            droneSocket.close();
+        }
+    }
+
     private ReceivedMessage receiveUntilType(UdpTransport transport, MessageType expectedType, int maxMessages) throws Exception {
         for (int i = 0; i < maxMessages; i++) {
             ReceivedMessage received = transport.receive();

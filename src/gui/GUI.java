@@ -7,7 +7,10 @@ import model.Zone;
 
 import javax.swing.*;
 import java.awt.*;
+import java.time.LocalTime;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 
 public class GUI {
@@ -16,10 +19,11 @@ public class GUI {
     private Clock clock;
     private RenderPanel renderer;
     private ControlPanel control;
+    private final Map<String, String> lastDroneLogState = new HashMap<>();
 
     private class ControlPanel extends JPanel {
         JSlider speedSlider, scaleSlider;
-        JLabel speedSliderLabel, scaleSliderLabel, activeIncidentsLabel;
+        JLabel speedSliderLabel, scaleSliderLabel, activeIncidentsLabel, completionLabel;
         JTextArea log;
         int activeIncidentCount = 0;
         JScrollPane logScroll;
@@ -56,6 +60,8 @@ public class GUI {
 
             activeIncidentsLabel = new JLabel("Active Fires: 0");
             this.add(activeIncidentsLabel);
+            completionLabel = new JLabel(" ");
+            this.add(completionLabel);
             this.add(logScroll);
 
             // update scale when slider released
@@ -130,7 +136,11 @@ public class GUI {
 
     public void updateDrone(DroneStatusReport status) {
         renderer.updateDrone(status);
-        control.log.append(status.droneId + " State: " + status.state + " Zone: " + status.currentZoneId + "\n----\n");
+        String summary = status.state + "|" + status.currentZoneId + "|" + status.currentAssignmentId;
+        String previous = lastDroneLogState.put(status.droneId, summary);
+        if (!Objects.equals(previous, summary)) {
+            control.log.append(status.droneId + " State: " + status.state + " Zone: " + status.currentZoneId + "\n----\n");
+        }
     }
 
     public void showDroneFault(String droneId, FaultType fault) {
@@ -150,16 +160,33 @@ public class GUI {
         renderer.setZones(zones);
     }
 
-    public void updateZone(int ZoneID, FireEvent fire) {
-        renderer.updateZone(ZoneID, fire);
+    public void addActiveFire(FireEvent fire) {
+        renderer.addActiveFire(fire);
         if (fire != null) {
             control.log.append("ID: " + fire.id + ",Zone: " + fire.zoneId + ",Sev: " + fire.severity + '\n');
             control.activeIncidentCount++;
             control.activeIncidentsLabel.setText("Active Fires: " + control.activeIncidentCount);
-        } else {
-            control.log.append(ZoneID + " extinguished \n");
-            control.activeIncidentCount--;
+        }
+    }
+
+    public void removeActiveFire(FireEvent fire) {
+        if (fire == null) {
+            return;
+        }
+
+        if (renderer.removeActiveFire(fire)) {
+            control.log.append(fire.zoneId + " extinguished \n");
+            control.activeIncidentCount = Math.max(0, control.activeIncidentCount - 1);
             control.activeIncidentsLabel.setText("Active Fires: " + control.activeIncidentCount);
         }
+    }
+
+    public void updateSimulationTime(LocalTime simulationTime) {
+        clock.updateSimulationTime(simulationTime);
+    }
+
+    public void showAllFiresExtinguished() {
+        control.completionLabel.setText("All fires have been extinguished");
+        control.log.append("All fires have been extinguished\n----\n");
     }
 }

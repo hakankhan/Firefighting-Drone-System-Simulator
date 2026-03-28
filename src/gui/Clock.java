@@ -1,40 +1,33 @@
 package gui;
 
 import javax.swing.*;
+import java.time.LocalTime;
+import java.time.format.DateTimeFormatter;
 
 public class Clock extends JPanel {
-    private final Timer timer;
-    private volatile double count;
-    private int speed;
+    private static final DateTimeFormatter TIME_FORMAT = DateTimeFormatter.ofPattern("HH:mm:ss");
     private long lastUpdateTime;
     private final JLabel counterLabel;
+    private volatile LocalTime simulationTime;
 
     public Clock(int speed) {
-        this.speed = speed;
         lastUpdateTime = System.currentTimeMillis();
-        timer = new Timer(15, e -> {
-            update();
-        });
         counterLabel = new JLabel();
         update();
         add(counterLabel);
-        timer.start();
     }
 
     private void update() {
-        long currentTime = System.currentTimeMillis();
-        double elapsedSeconds = (double) (currentTime - lastUpdateTime) / 1000;
-        //noinspection NonAtomicOperationOnVolatileField
-        count += elapsedSeconds * speed;
-        lastUpdateTime = currentTime;
-        counterLabel.setText(String.format("Time: %.1f Seconds", count));
+        counterLabel.setText("Time: " + (simulationTime == null ? "--:--:--" : simulationTime.format(TIME_FORMAT)));
     }
 
-    public void setSpeed(int speed) {
-        this.speed = speed;
+    public void updateSimulationTime(LocalTime simulationTime) {
+        this.simulationTime = simulationTime;
+        lastUpdateTime = System.currentTimeMillis();
+        SwingUtilities.invokeLater(this::update);
     }
 
-    public double getCount() {
-        return count;
+    public LocalTime getSimulationTime() {
+        return simulationTime;
     }
 }

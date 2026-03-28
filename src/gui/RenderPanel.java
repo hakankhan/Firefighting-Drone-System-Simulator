@@ -8,6 +8,7 @@ import model.Zone;
 
 import javax.swing.*;
 import java.awt.*;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -27,8 +28,9 @@ public class RenderPanel extends JPanel {
     private Color zoneColor = new Color(0, 100, 255);
     private Color fireColor = Color.ORANGE;
     private boolean showLabels = true;
-    private Map<String, DroneStatusReport> drones;
-    private Map<String, FaultType> liveFaults;
+    private final Map<String, DroneStatusReport> drones;
+    private final Map<String, FaultType> liveFaults;
+    private final Map<Integer, List<FireEvent>> activeFiresByZone;
 
     public RenderPanel(int scale) {
         this.scale = scale;
@@ -36,6 +38,7 @@ public class RenderPanel extends JPanel {
         setOpaque(true);
         drones = new HashMap<>();
         liveFaults = new HashMap<>();
+        activeFiresByZone = new HashMap<>();
     }
 
     public void setZones(List<Zone> zones) {
@@ -80,20 +83,24 @@ public class RenderPanel extends JPanel {
         g2d.setStroke(new BasicStroke(2));
         g2d.drawRect(x, y, width, height);
 
-        if (zone.getFire() != null) {
-            FireEvent fire = zone.getFire();
+        List<FireEvent> fires = activeFiresByZone.get(zone.getId());
+        if (fires != null && !fires.isEmpty()) {
             g2d.setColor(fireColor);
             Point mid = zone.returnMidPoint();
-            for (int i = fire.severity.litres; i >= 0; i -= 10) {
-                double halfSize = (i * 10 * actualScale) / 2.0;
-                g2d.setColor(new Color(fireColor.getRed(), fireColor.getGreen() - (80 - i * 2), 0));
+            int fireCount = fires.size();
+            for (int index = 0; index < fireCount; index++) {
+                FireEvent fire = fires.get(index);
+                int intensity = Math.max(10, fire.severity.litres);
+                double halfSize = (intensity * 8 * actualScale) / 2.0;
+                int offset = (index - (fireCount - 1) / 2) * Math.max(6, (int) (16 * actualScale));
+                int green = Math.max(0, fireColor.getGreen() - Math.max(0, 80 - intensity * 2));
+                g2d.setColor(new Color(fireColor.getRed(), green, 0));
                 g2d.fillRect(
-                        (int) (mid.getX() * actualScale - halfSize),
+                        (int) (mid.getX() * actualScale - halfSize + offset),
                         (int) (mid.getY() * actualScale - halfSize),
-                        (int) (i * 10 * actualScale),
-                        (int) (i * 10 * actualScale)
+                        (int) (intensity * 8 * actualScale),
+                        (int) (intensity * 8 * actualScale)
                 );
-
             }
         }
 
@@ -140,19 +147,18 @@ public class RenderPanel extends JPanel {
     }
 
     public void paintDrone(Graphics2D g2d, DroneStatusReport drone) {
-        if (zones == null || drone.currentZoneId < 0 || drone.currentZoneId >= zones.size()) {
+        if (zones == null) {
             return;
         }
 
         double actualScale = scale / 100.0;
-        Point location = zones.get(drone.currentZoneId).returnMidPoint();
-        int x = (int) (location.getX() * actualScale);
-        int y = (int) (location.getY() * actualScale);
+        int x = (int) (drone.posX * actualScale);
+        int y = (int) (drone.posY * actualScale);
         FaultType liveFault = liveFaults.get(drone.droneId);
         int diameter = (int) (50 * actualScale);
 
         // draw drone as a circle
-        g2d.setColor(droneFillColor(drone.state));
+        g2d.setColor(droneFillColor(drone.state, liveFault));
         g2d.fillOval(x - diameter / 2, y - diameter / 2, diameter, diameter);
 
         if (liveFault == FaultType.CORRUPTED_MESSAGE) {
@@ -188,11 +194,39 @@ public class RenderPanel extends JPanel {
         return liveFaults.remove(droneId) != null;
     }
 
-    public void updateZone(int ZoneID, FireEvent fire) {
-        zones.get(ZoneID).setFire(fire);
+    public void addActiveFire(FireEvent fire) {
+        if (fire == null) {
+            return;
+        }
+
+        List<FireEvent> fires = activeFiresByZone.computeIfAbsent(fire.zoneId, ignored -> new ArrayList<>());
+        boolean exists = fires.stream().anyMatch(existing -> existing.id.equals(fire.id));
+        if (!exists) {
+            fires.add(fire);
+        }
     }
 
-    private Color droneFillColor(DroneOperationState state) {
+    public boolean removeActiveFire(FireEvent fire) {
+        if (fire == null) {
+            return false;
+        }
+
+        List<FireEvent> fires = activeFiresByZone.get(fire.zoneId);
+        if (fires == null) {
+            return false;
+        }
+
+        boolean removed = fires.removeIf(existing -> existing.id.equals(fire.id));
+        if (fires.isEmpty()) {
+            activeFiresByZone.remove(fire.zoneId);
+        }
+        return removed;
+    }
+
+    private Color droneFillColor(DroneOperationState state, FaultType liveFault) {
+        if (liveFault == FaultType.PACKET_LOSS) {
+            return PACKET_LOSS_COLOR;
+        }
         switch (state){
             case WAITING_RETRY -> {
                 return PACKET_LOSS_COLOR;
@@ -215,6 +249,10 @@ public class RenderPanel extends JPanel {
     private String droneLabel(DroneStatusReport drone, FaultType liveFault) {
         if (liveFault == FaultType.CORRUPTED_MESSAGE) {
             return "CORRUPTED MSG";
+        }
+
+        if (liveFault == FaultType.PACKET_LOSS) {
+            return "PACKET LOSS";
         }
 
         if (drone.state == DroneOperationState.WAITING_RETRY) {

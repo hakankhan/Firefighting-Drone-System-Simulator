@@ -35,14 +35,17 @@ public class MessageCodec {
             DroneStatusReport s = message.droneStatus;
             return message.type + "|" + message.correlationId + "|" + message.senderId + "|" + PAYLOAD_DRONE_STATUS
                     + "|" + s.droneId + "|" + s.state + "|" + s.currentZoneId + "|" + s.targetZoneId + "|"
+                    + s.posX + "|" + s.posY + "|"
                     + encodeNullable(s.currentAssignmentId) + "|"
                     + encodeNullable(s.currentAssignmentSeverity == null ? null : s.currentAssignmentSeverity.name())
+                    + "|" + s.currentAssignmentRequiredLitres
                     + "|" + s.completedCount;
         }
 
         FireEvent e = message.fireEvent;
         return message.type + "|" + message.correlationId + "|" + message.senderId + "|" + PAYLOAD_FIRE_EVENT + "|"
-                + e.id + "|" + e.time + "|" + e.zoneId + "|" + e.type + "|" + e.severity + "|" + e.faultType;
+                + e.id + "|" + e.time + "|" + e.zoneId + "|" + e.type + "|" + e.severity + "|" + e.faultType
+                + "|" + e.requiredLitres;
     }
 
     public Message decode(String data) {
@@ -91,7 +94,7 @@ public class MessageCodec {
                     return new Message(messageType, correlationId, senderId, (FireEvent) null);
                 }
                 case PAYLOAD_FIRE_EVENT -> {
-                    if (fields.length != 9 && fields.length != 10) {
+                    if (fields.length != 9 && fields.length != 10 && fields.length != 11) {
                         throw new IllegalArgumentException("Invalid FIRE_EVENT payload message length: " + fields.length);
                     }
                     FireEvent fireEvent = new FireEvent(
@@ -100,12 +103,13 @@ public class MessageCodec {
                             Integer.parseInt(fields[6]),
                             EventType.valueOf(fields[7]),
                             Severity.valueOf(fields[8]),
-                            fields.length == 10 ? FaultType.valueOf(fields[9]) : FaultType.NONE
+                            fields.length >= 10 ? FaultType.valueOf(fields[9]) : FaultType.NONE,
+                            fields.length == 11 ? Double.parseDouble(fields[10]) : Severity.valueOf(fields[8]).litres
                     );
                     return new Message(messageType, correlationId, senderId, fireEvent);
                 }
                 case PAYLOAD_DRONE_STATUS -> {
-                    if (fields.length != 11) {
+                    if (fields.length != 13 && fields.length != 14) {
                         throw new IllegalArgumentException("Invalid DRONE_STATUS payload message length: " + fields.length);
                     }
                     DroneStatusReport droneStatus = new DroneStatusReport(
@@ -113,9 +117,12 @@ public class MessageCodec {
                             DroneOperationState.valueOf(fields[5]),
                             Integer.parseInt(fields[6]),
                             Integer.parseInt(fields[7]),
-                            decodeNullable(fields[8]),
-                            decodeNullableSeverity(fields[9]),
-                            Integer.parseInt(fields[10])
+                            Double.parseDouble(fields[8]),
+                            Double.parseDouble(fields[9]),
+                            decodeNullable(fields[10]),
+                            decodeNullableSeverity(fields[11]),
+                            fields.length == 14 ? Double.parseDouble(fields[12]) : 0.0,
+                            Integer.parseInt(fields.length == 14 ? fields[13] : fields[12])
                     );
                     return new Message(messageType, correlationId, senderId, droneStatus);
                 }

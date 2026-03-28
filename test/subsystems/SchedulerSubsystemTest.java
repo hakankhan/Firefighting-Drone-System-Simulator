@@ -3,6 +3,7 @@ package subsystems;
 import model.DroneOperationState;
 import model.DroneStatusReport;
 import model.EventType;
+import model.FaultType;
 import model.FireEvent;
 import model.Message;
 import model.MessageType;
@@ -307,6 +308,106 @@ public class SchedulerSubsystemTest {
         }
     }
 
+    @Test
+    public void scheduler_treatsOnlyFireDetectedEventsAsFireState() {
+        FireEvent fireDetected = new FireEvent("FIRE-1", "14:03:15", 1, EventType.FIRE_DETECTED, Severity.Low);
+        FireEvent droneRequest = new FireEvent("REQ-1", "14:05:00", 2, EventType.DRONE_REQUEST, Severity.None);
+
+        assertTrue(SchedulerSubsystem.affectsFireState(fireDetected));
+        assertFalse(SchedulerSubsystem.affectsFireState(droneRequest));
+    }
+
+    @Test
+    public void scheduler_retriesCorruptedAssignmentAfterDroppedPacket() throws Exception {
+        DatagramSocket schedulerSocket = new DatagramSocket(0);
+        DatagramSocket droneSocket = new DatagramSocket(0);
+        DatagramSocket fireSocket = new DatagramSocket(0);
+
+        try {
+            schedulerSocket.setSoTimeout(SOCKET_TIMEOUT_MS);
+            droneSocket.setSoTimeout(SOCKET_TIMEOUT_MS);
+            fireSocket.setSoTimeout(SOCKET_TIMEOUT_MS);
+
+            UdpTransport schedulerTransport = new UdpTransport(schedulerSocket, new MessageCodec());
+            UdpTransport droneTransport = new UdpTransport(droneSocket, new MessageCodec());
+            UdpTransport fireTransport = new UdpTransport(fireSocket, new MessageCodec());
+            TransportAddress schedulerAddress = addressFor(schedulerSocket);
+
+            SchedulerSubsystem scheduler = new SchedulerSubsystem(schedulerTransport, makeZonesFile(), null, ASSIGN_ACK_TIMEOUT_MS);
+            Thread schedulerThread = startScheduler(scheduler);
+
+            droneTransport.send(schedulerAddress, idleStatusMessage("DRONE-1", 0, 0));
+            fireTransport.send(schedulerAddress, fireEventMessage("FIRE-CORRUPTED", 1, Severity.Low, EventType.DRONE_REQUEST,
+                    FaultType.CORRUPTED_MESSAGE));
+
+            ReceivedMessage corrupted = droneTransport.receive();
+            assertNull(corrupted.message);
+
+            ReceivedMessage retryAssign = droneTransport.receive();
+            assertNotNull(retryAssign.message);
+            assertEquals(MessageType.ASSIGN, retryAssign.message.type);
+            assertEquals("FIRE-CORRUPTED", retryAssign.message.correlationId);
+
+            stopScheduler(schedulerThread, schedulerTransport);
+        } finally {
+            schedulerSocket.close();
+            droneSocket.close();
+            fireSocket.close();
+        }
+    }
+
+    @Test
+    public void scheduler_reassignsFireImmediatelyWhenDroneGetsStuckMidFlight() throws Exception {
+        DatagramSocket schedulerSocket = new DatagramSocket(0);
+        DatagramSocket stuckDroneSocket = new DatagramSocket(0);
+        DatagramSocket backupDroneSocket = new DatagramSocket(0);
+        DatagramSocket fireSocket = new DatagramSocket(0);
+
+        try {
+            schedulerSocket.setSoTimeout(SOCKET_TIMEOUT_MS);
+            stuckDroneSocket.setSoTimeout(SOCKET_TIMEOUT_MS);
+            backupDroneSocket.setSoTimeout(SOCKET_TIMEOUT_MS);
+            fireSocket.setSoTimeout(SOCKET_TIMEOUT_MS);
+
+            UdpTransport schedulerTransport = new UdpTransport(schedulerSocket, new MessageCodec());
+            UdpTransport stuckDroneTransport = new UdpTransport(stuckDroneSocket, new MessageCodec());
+            UdpTransport backupDroneTransport = new UdpTransport(backupDroneSocket, new MessageCodec());
+            UdpTransport fireTransport = new UdpTransport(fireSocket, new MessageCodec());
+            TransportAddress schedulerAddress = addressFor(schedulerSocket);
+
+            SchedulerSubsystem scheduler = new SchedulerSubsystem(schedulerTransport, makeZonesFile(), null, ASSIGN_ACK_TIMEOUT_MS);
+            Thread schedulerThread = startScheduler(scheduler);
+
+            stuckDroneTransport.send(schedulerAddress, idleStatusMessage("DRONE-1", 0, 0));
+            backupDroneTransport.send(schedulerAddress, idleStatusMessage("DRONE-2", 0, 0));
+            fireTransport.send(schedulerAddress,
+                    fireEventMessage("FIRE-STUCK", 1, Severity.Low, EventType.FIRE_DETECTED, FaultType.DRONE_STUCK_MID_FLIGHT));
+
+            ReceivedMessage firstAssign = stuckDroneTransport.receive();
+            assertEquals(MessageType.ASSIGN, firstAssign.message.type);
+            stuckDroneTransport.send(schedulerAddress, assignAckMessage("DRONE-1", "FIRE-STUCK"));
+            stuckDroneTransport.send(schedulerAddress,
+                    new Message(
+                            MessageType.DRONE_STATUS,
+                            "DRONE-1",
+                            "DRONE-1",
+                            new DroneStatusReport("DRONE-1", DroneOperationState.STUCK, 1, 1, 10.0, 5.0,
+                                    "FIRE-STUCK", Severity.Low, 0)
+                    ));
+
+            ReceivedMessage reassigned = backupDroneTransport.receive();
+            assertEquals(MessageType.ASSIGN, reassigned.message.type);
+            assertEquals("FIRE-STUCK", reassigned.message.correlationId);
+
+            stopScheduler(schedulerThread, schedulerTransport);
+        } finally {
+            schedulerSocket.close();
+            stuckDroneSocket.close();
+            backupDroneSocket.close();
+            fireSocket.close();
+        }
+    }
+
     private Thread startScheduler(SchedulerSubsystem scheduler) {
         Thread thread = new Thread(scheduler, "SchedulerTestThread");
         thread.start();
@@ -318,7 +419,8 @@ public class SchedulerSubsystemTest {
                 MessageType.DRONE_STATUS,
                 droneId,
                 droneId,
-                new DroneStatusReport(droneId, DroneOperationState.IDLE, currentZone, currentZone, null, null, completedCount)
+                new DroneStatusReport(droneId, DroneOperationState.IDLE, currentZone, currentZone,
+                        currentZone == 0 ? 50.0 : currentZone * 10.0, 5.0, null, null, completedCount)
         );
     }
 
@@ -333,6 +435,8 @@ public class SchedulerSubsystemTest {
                         DroneOperationState.EN_ROUTE,
                         currentZone,
                         targetZone,
+                        currentZone * 10.0,
+                        5.0,
                         assignmentId,
                         severity,
                         completedCount
@@ -341,11 +445,15 @@ public class SchedulerSubsystemTest {
     }
 
     private Message fireEventMessage(String fireId, int zoneId, Severity severity) {
+        return fireEventMessage(fireId, zoneId, severity, EventType.FIRE_DETECTED, FaultType.NONE);
+    }
+
+    private Message fireEventMessage(String fireId, int zoneId, Severity severity, EventType eventType, FaultType faultType) {
         return new Message(
                 MessageType.FIRE_EVENT,
                 fireId,
                 "FIRE",
-                new FireEvent(fireId, "14:03:15", zoneId, EventType.FIRE_DETECTED, severity)
+                new FireEvent(fireId, "14:03:15", zoneId, eventType, severity, faultType)
         );
     }
 
