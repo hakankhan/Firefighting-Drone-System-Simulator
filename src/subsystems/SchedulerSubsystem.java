@@ -34,8 +34,8 @@ public class SchedulerSubsystem implements Runnable {
     private static final File DEFAULT_ZONE_INPUT = new File("data/Sample_zone_file.csv");
     private static final int DEFAULT_ASSIGN_ACK_TIMEOUT_MS = 2500;
     private static final int MAX_ASSIGN_RETRIES = 1;
-    private static final long TIMEOUT_CHECK_INTERVAL_MS = 100L;
-    private static final long SIMULATION_TICK_REALTIME_MS = 100L;
+    private static final long TIMEOUT_CHECK_INTERVAL_MS = 5L;
+    private static final long SIMULATION_TICK_REALTIME_MS = 5L;
     private static final long SIMULATION_TICK_SECONDS = 1L;
     private static final DateTimeFormatter LOG_TIME_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss.SSS");
     private static final DateTimeFormatter SIMULATION_TIME_FORMAT = DateTimeFormatter.ofPattern("HH:mm:ss");
