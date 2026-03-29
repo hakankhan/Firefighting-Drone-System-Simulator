@@ -65,7 +65,8 @@ public class MessageCodecTest {
         assertEquals(9.25, decoded.droneStatus.posY);
         assertEquals("FIRE-9", decoded.droneStatus.currentAssignmentId);
         assertEquals(Severity.Moderate, decoded.droneStatus.currentAssignmentSeverity);
-        assertEquals(2, decoded.droneStatus.completedCount);
+        assertEquals(2.0, decoded.droneStatus.currentAssignmentRequiredLitres);
+        assertEquals(0, decoded.droneStatus.completedCount);
     }
 
     @Test
@@ -142,6 +143,6 @@ public class MessageCodecTest {
         );
 
         assertThrows(IllegalArgumentException.class,
-                () -> new Message(MessageType.DRONE_STATUS, "DRONE-6001", "DRONE-6001", fireEvent));
+                () -> new Message(MessageType.DRONE_STATUS, "DRONE-6001", "DRONE-6001", fireEvent, report, null));
     }
 }

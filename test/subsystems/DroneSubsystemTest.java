@@ -233,7 +233,7 @@ public class DroneSubsystemTest {
     }
 
     @Test
-    public void drone_nozzleJam_isClearedAfterBaseRefill_andDroneAcceptsNewAssignment() throws Exception {
+    public void drone_nozzleJam_mustBeReleasedBeforeDroneAcceptsNewAssignment() throws Exception {
         DatagramSocket schedulerSocket = new DatagramSocket(0);
         DatagramSocket droneSocket = new DatagramSocket(0);
 
@@ -266,7 +266,11 @@ public class DroneSubsystemTest {
             ReceivedMessage jammed = receiveDroneStatus(schedulerTransport, DroneOperationState.NOZZLE_JAMMED, 1, 20);
             assertEquals("FIRE-JAM", jammed.message.droneStatus.currentAssignmentId);
 
-            receiveUntilType(schedulerTransport, MessageType.COMPLETE, 20);
+            schedulerTransport.send(droneAddress,
+                    new Message(MessageType.RELEASE_ASSIGNMENT, jammedEvent.id, "SCHEDULER", (FireEvent) null));
+
+            ReceivedMessage idleAtBase = receiveDroneStatus(schedulerTransport, DroneOperationState.IDLE, 0, 20);
+            assertNull(idleAtBase.message.droneStatus.currentAssignmentId);
 
             FireEvent nextEvent = new FireEvent("FIRE-NEXT", "14:04:00", 2, EventType.FIRE_DETECTED, Severity.Low);
             schedulerTransport.send(droneAddress, new Message(MessageType.ASSIGN, nextEvent.id, "SCHEDULER", nextEvent));

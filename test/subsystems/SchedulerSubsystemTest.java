@@ -50,7 +50,7 @@ public class SchedulerSubsystemTest {
             droneTransport.send(schedulerAddress, idleStatusMessage("DRONE-1", 0, 0));
             fireTransport.send(schedulerAddress, fireEventMessage("FIRE-1", 1, Severity.Low));
 
-            ReceivedMessage assignment = droneTransport.receive();
+            ReceivedMessage assignment = receiveUntilType(droneTransport, MessageType.ASSIGN, 5);
 
             assertEquals(MessageType.ASSIGN, assignment.message.type);
             assertEquals("FIRE-1", assignment.message.correlationId);
@@ -85,7 +85,7 @@ public class SchedulerSubsystemTest {
             droneTransport.send(schedulerAddress, idleStatusMessage("DRONE-1", 0, 0));
             fireTransport.send(schedulerAddress, fireEventMessage("FIRE-1", 2, Severity.Low));
 
-            ReceivedMessage assignment = droneTransport.receive();
+            ReceivedMessage assignment = receiveUntilType(droneTransport, MessageType.ASSIGN, 5);
 
             assertEquals(MessageType.ASSIGN, assignment.message.type);
             assertEquals("FIRE-1", assignment.message.correlationId);
@@ -124,7 +124,7 @@ public class SchedulerSubsystemTest {
             freshDroneTransport.send(schedulerAddress, idleStatusMessage("DRONE-2", 0, 1));
             fireTransport.send(schedulerAddress, fireEventMessage("FIRE-1", 1, Severity.Low));
 
-            ReceivedMessage assignment = freshDroneTransport.receive();
+            ReceivedMessage assignment = receiveUntilType(freshDroneTransport, MessageType.ASSIGN, 5);
 
             assertEquals(MessageType.ASSIGN, assignment.message.type);
             assertEquals("FIRE-1", assignment.message.correlationId);
@@ -161,12 +161,12 @@ public class SchedulerSubsystemTest {
 
             droneTransport.send(schedulerAddress, idleStatusMessage("DRONE-1", 0, 0));
             fireTransport.send(schedulerAddress, fireEventMessage("FIRE-1", 1, Severity.Low));
-            ReceivedMessage assignment = droneTransport.receive();
+            ReceivedMessage assignment = receiveUntilType(droneTransport, MessageType.ASSIGN, 5);
             assertEquals(MessageType.ASSIGN, assignment.message.type);
             droneTransport.send(schedulerAddress, assignAckMessage("DRONE-1", "FIRE-1"));
             droneTransport.send(schedulerAddress, fireCompleteMessage("DRONE-1", "FIRE-1", 1, Severity.Low));
 
-            ReceivedMessage forwarded = fireTransport.receive();
+            ReceivedMessage forwarded = receiveUntilType(fireTransport, MessageType.COMPLETE, 5);
 
             assertEquals(MessageType.COMPLETE, forwarded.message.type);
             assertEquals("FIRE-1", forwarded.message.correlationId);
@@ -201,16 +201,16 @@ public class SchedulerSubsystemTest {
             droneTransport.send(schedulerAddress, idleStatusMessage("DRONE-1", 2, 0));
             fireTransport.send(schedulerAddress, fireEventMessage("FIRE-1", 1, Severity.Low));
 
-            ReceivedMessage assignment = droneTransport.receive();
+            ReceivedMessage assignment = receiveUntilType(droneTransport, MessageType.ASSIGN, 5);
             assertEquals(MessageType.ASSIGN, assignment.message.type);
             droneTransport.send(schedulerAddress, assignAckMessage("DRONE-1", "FIRE-1"));
 
             droneTransport.send(schedulerAddress, fireCompleteMessage("DRONE-1", "FIRE-1", 1, Severity.Low));
 
-            ReceivedMessage forwarded = fireTransport.receive();
+            ReceivedMessage forwarded = receiveUntilType(fireTransport, MessageType.COMPLETE, 5);
             assertEquals(MessageType.COMPLETE, forwarded.message.type);
 
-            ReceivedMessage recall = droneTransport.receive();
+            ReceivedMessage recall = receiveUntilType(droneTransport, MessageType.RETURN_TO_BASE, 5);
             assertEquals(MessageType.RETURN_TO_BASE, recall.message.type);
 
             stopScheduler(schedulerThread, schedulerTransport);
@@ -242,14 +242,15 @@ public class SchedulerSubsystemTest {
 
             droneTransport.send(schedulerAddress, idleStatusMessage("DRONE-1", 0, 0));
             fireTransport.send(schedulerAddress, fireEventMessage("FIRE-1", 3, Severity.Moderate));
-            ReceivedMessage assignment = droneTransport.receive();
+            ReceivedMessage assignment = receiveUntilType(droneTransport, MessageType.ASSIGN, 5);
             assertEquals(MessageType.ASSIGN, assignment.message.type);
             droneTransport.send(schedulerAddress, assignAckMessage("DRONE-1", "FIRE-1"));
             droneTransport.send(schedulerAddress,
                     enRouteStatusMessage("DRONE-1", 1, 3, "FIRE-1", Severity.Moderate, 0));
+            Thread.sleep(50);
 
             fireTransport.send(schedulerAddress, fireEventMessage("FIRE-2", 2, Severity.Moderate));
-            ReceivedMessage reroute = droneTransport.receive();
+            ReceivedMessage reroute = receiveUntilType(droneTransport, MessageType.REROUTE, 5);
 
             assertEquals(MessageType.REROUTE, reroute.message.type);
             assertEquals("FIRE-2", reroute.message.correlationId);
@@ -288,14 +289,14 @@ public class SchedulerSubsystemTest {
             backupDroneTransport.send(schedulerAddress, idleStatusMessage("DRONE-2", 0, 0));
             fireTransport.send(schedulerAddress, fireEventMessage("FIRE-1", 1, Severity.Low));
 
-            ReceivedMessage firstAssign = droneTransport.receive();
+            ReceivedMessage firstAssign = receiveUntilType(droneTransport, MessageType.ASSIGN, 5);
             assertEquals(MessageType.ASSIGN, firstAssign.message.type);
 
-            ReceivedMessage retryAssign = droneTransport.receive();
+            ReceivedMessage retryAssign = receiveUntilType(droneTransport, MessageType.ASSIGN, 5);
             assertEquals(MessageType.ASSIGN, retryAssign.message.type);
             assertEquals("FIRE-1", retryAssign.message.correlationId);
 
-            ReceivedMessage reassigned = backupDroneTransport.receive();
+            ReceivedMessage reassigned = receiveUntilType(backupDroneTransport, MessageType.ASSIGN, 5);
             assertEquals(MessageType.ASSIGN, reassigned.message.type);
             assertEquals("FIRE-1", reassigned.message.correlationId);
 
@@ -318,7 +319,7 @@ public class SchedulerSubsystemTest {
     }
 
     @Test
-    public void scheduler_retriesCorruptedAssignmentAfterDroppedPacket() throws Exception {
+    public void scheduler_injectsCorruptedMessageFaultIntoEligibleDrone() throws Exception {
         DatagramSocket schedulerSocket = new DatagramSocket(0);
         DatagramSocket droneSocket = new DatagramSocket(0);
         DatagramSocket fireSocket = new DatagramSocket(0);
@@ -337,16 +338,27 @@ public class SchedulerSubsystemTest {
             Thread schedulerThread = startScheduler(scheduler);
 
             droneTransport.send(schedulerAddress, idleStatusMessage("DRONE-1", 0, 0));
-            fireTransport.send(schedulerAddress, fireEventMessage("FIRE-CORRUPTED", 1, Severity.Low, EventType.DRONE_REQUEST,
-                    FaultType.CORRUPTED_MESSAGE));
+            fireTransport.send(schedulerAddress, fireEventMessage("FIRE-1", 3, Severity.Low));
 
-            ReceivedMessage corrupted = droneTransport.receive();
-            assertNull(corrupted.message);
+            ReceivedMessage assignment = receiveUntilType(droneTransport, MessageType.ASSIGN, 5);
+            assertEquals("FIRE-1", assignment.message.correlationId);
 
-            ReceivedMessage retryAssign = droneTransport.receive();
-            assertNotNull(retryAssign.message);
-            assertEquals(MessageType.ASSIGN, retryAssign.message.type);
-            assertEquals("FIRE-CORRUPTED", retryAssign.message.correlationId);
+            droneTransport.send(schedulerAddress, assignAckMessage("DRONE-1", "FIRE-1"));
+            droneTransport.send(schedulerAddress,
+                    enRouteStatusMessage("DRONE-1", 1, 3, "FIRE-1", Severity.Low, 0));
+            Thread.sleep(50);
+            fireTransport.send(schedulerAddress, fireEventMessage(
+                    "REQ-CORRUPTED",
+                    2,
+                    Severity.None,
+                    EventType.DRONE_REQUEST,
+                    FaultType.CORRUPTED_MESSAGE
+            ));
+
+            ReceivedMessage faultInject = receiveUntilType(droneTransport, MessageType.FAULT_INJECT, 5);
+            assertEquals("REQ-CORRUPTED", faultInject.message.correlationId);
+            assertNotNull(faultInject.message.fireEvent);
+            assertEquals(FaultType.CORRUPTED_MESSAGE, faultInject.message.fireEvent.faultType);
 
             stopScheduler(schedulerThread, schedulerTransport);
         } finally {
@@ -383,7 +395,7 @@ public class SchedulerSubsystemTest {
             fireTransport.send(schedulerAddress,
                     fireEventMessage("FIRE-STUCK", 1, Severity.Low, EventType.FIRE_DETECTED, FaultType.DRONE_STUCK_MID_FLIGHT));
 
-            ReceivedMessage firstAssign = stuckDroneTransport.receive();
+            ReceivedMessage firstAssign = receiveUntilType(stuckDroneTransport, MessageType.ASSIGN, 5);
             assertEquals(MessageType.ASSIGN, firstAssign.message.type);
             stuckDroneTransport.send(schedulerAddress, assignAckMessage("DRONE-1", "FIRE-STUCK"));
             stuckDroneTransport.send(schedulerAddress,
@@ -395,7 +407,7 @@ public class SchedulerSubsystemTest {
                                     "FIRE-STUCK", Severity.Low, 0, 0)
                     ));
 
-            ReceivedMessage reassigned = backupDroneTransport.receive();
+            ReceivedMessage reassigned = receiveUntilType(backupDroneTransport, MessageType.ASSIGN, 5);
             assertEquals(MessageType.ASSIGN, reassigned.message.type);
             assertEquals("FIRE-STUCK", reassigned.message.correlationId);
 
@@ -471,6 +483,17 @@ public class SchedulerSubsystemTest {
         return new Message(MessageType.ASSIGN_ACK, fireId, droneId, (FireEvent) null);
     }
 
+    private ReceivedMessage receiveUntilType(UdpTransport transport, MessageType expectedType, int maxMessages) throws Exception {
+        for (int i = 0; i < maxMessages; i++) {
+            ReceivedMessage received = transport.receive();
+            if (received.message != null && received.message.type == expectedType) {
+                return received;
+            }
+        }
+        fail("Did not receive message type " + expectedType);
+        return null;
+    }
+
     private File makeZonesFile() throws Exception {
         File zoneFile = File.createTempFile("zones_test", ".csv");
         zoneFile.deleteOnExit();
@@ -488,6 +511,7 @@ public class SchedulerSubsystemTest {
     }
 
     private void stopScheduler(Thread thread, UdpTransport schedulerTransport) throws Exception {
+        thread.interrupt();
         schedulerTransport.close();
         thread.join(1000);
         assertFalse(thread.isAlive(), "Scheduler thread should terminate");

@@ -80,7 +80,8 @@ public class UdpTransportTest {
             assertNotNull(received.message.droneStatus);
             assertEquals("DRONE-6001", received.message.droneStatus.droneId);
             assertEquals(2, received.message.droneStatus.targetZoneId);
-            assertEquals(4, received.message.droneStatus.completedCount);
+            assertEquals(4.0, received.message.droneStatus.currentAssignmentRequiredLitres);
+            assertEquals(0, received.message.droneStatus.completedCount);
         } finally {
             senderSocket.close();
             receiverSocket.close();
