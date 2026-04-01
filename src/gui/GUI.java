@@ -1,12 +1,16 @@
 package gui;
 
 import model.DroneStatusReport;
+import model.FaultType;
 import model.FireEvent;
 import model.Zone;
 
 import javax.swing.*;
 import java.awt.*;
+import java.time.LocalTime;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 
 public class GUI {
@@ -15,10 +19,11 @@ public class GUI {
     private Clock clock;
     private RenderPanel renderer;
     private ControlPanel control;
+    private final Map<String, String> lastDroneLogState = new HashMap<>();
 
     private class ControlPanel extends JPanel {
         JSlider speedSlider, scaleSlider;
-        JLabel speedSliderLabel, scaleSliderLabel, activeIncidentsLabel;
+        JLabel speedSliderLabel, scaleSliderLabel, activeIncidentsLabel, completionLabel;
         JTextArea log;
         int activeIncidentCount = 0;
         JScrollPane logScroll;
@@ -29,7 +34,7 @@ public class GUI {
             this.setBorder(BorderFactory.createLineBorder(Color.BLACK, 2));
 
             // make the speed slider
-            speedSlider = new JSlider(0, 10, speed);
+            speedSlider = new JSlider(0, 50, speed);
             speedSliderLabel = new JLabel("Speed: " + speed);
 
             // make the scale slider
@@ -46,7 +51,7 @@ public class GUI {
             logScroll.setPreferredSize(new Dimension(200, 400));
 
             // setup clock
-            clock = new Clock(speed);
+            clock = new Clock();
             this.add(clock);
             this.add(speedSliderLabel);
             this.add(speedSlider);
@@ -55,6 +60,8 @@ public class GUI {
 
             activeIncidentsLabel = new JLabel("Active Fires: 0");
             this.add(activeIncidentsLabel);
+            completionLabel = new JLabel(" ");
+            this.add(completionLabel);
             this.add(logScroll);
 
             // update scale when slider released
@@ -66,6 +73,19 @@ public class GUI {
                     renderer.repaint();
                 }
             });
+
+            // update speed when slider is released
+            speedSlider.addChangeListener(e -> {
+                if (!speedSlider.getValueIsAdjusting()) {
+                    speed = speedSlider.getValue();
+                    if (speed > 0) {
+                        speedSliderLabel.setText("Speed: " + speed);
+                    } else {
+                        speedSliderLabel.setText("Paused ");
+                    }
+                }
+            });
+
         }
     }
 
@@ -98,28 +118,7 @@ public class GUI {
 
 
             frame.setVisible(true);
-
-//            // update the speed when slider is released, currently broken
-//            speedSlider.addChangeListener(e -> {
-//                if (!speedSlider.getValueIsAdjusting()) {
-//                    speed = speedSlider.getValue();
-//                    if (speed > 0) {
-//                        speedSliderLabel.setText("Speed: " + speed);
-//                    } else {
-//                        speedSliderLabel.setText("Paused ");
-//                    }
-//                    clock.setSpeed(speed);
-////                    synchronized (drones) {
-////                        for (DroneSubsystem d : drones) {
-////                            d.setSimulationSpeed(speed);
-////                        }
-////                    }
-//
-//                }
-//            });
-
-            // Pull the active fires and the drone state every 200ms
-            Timer uiRefreshTimer = new Timer(200, e -> {
+            Timer uiRefreshTimer = new Timer(100, e -> {
                 renderer.repaint();
             });
             uiRefreshTimer.start();
@@ -129,7 +128,30 @@ public class GUI {
 
     public void updateDrone(DroneStatusReport status) {
         renderer.updateDrone(status);
-        control.log.append(status.droneId + " State: " + status.state + " Zone: " + status.currentZoneId + "\n----\n");
+        String summary = status.state + "|" + status.currentZoneId + "|" + status.currentAssignmentId;
+        String previous = lastDroneLogState.put(status.droneId, summary);
+        if (!Objects.equals(previous, summary)) {
+            control.log.append(status.droneId + " State: " + status.state + " Zone: " + status.currentZoneId + "\n----\n");
+        }
+    }
+
+    public void showDroneFault(String droneId, FaultType fault) {
+        if (renderer.showDroneFault(droneId, fault)) {
+            control.log.append(droneId + " Fault: " + fault + "\n----\n");
+        }
+    }
+
+    public void clearDroneFault(String droneId) {
+        if (renderer.clearDroneFault(droneId)) {
+            control.log.append(droneId + " Fault Cleared\n----\n");
+        }
+    }
+
+    public void removeDrone(String droneId) {
+        if (renderer.removeDrone(droneId)) {
+            lastDroneLogState.remove(droneId);
+            control.log.append(droneId + " Removed\n----\n");
+        }
     }
 
 
@@ -137,16 +159,37 @@ public class GUI {
         renderer.setZones(zones);
     }
 
-    public void updateZone(int ZoneID, FireEvent fire) {
-        renderer.updateZone(ZoneID, fire);
+    public void addActiveFire(FireEvent fire) {
+        renderer.addActiveFire(fire);
         if (fire != null) {
             control.log.append("ID: " + fire.id + ",Zone: " + fire.zoneId + ",Sev: " + fire.severity + '\n');
             control.activeIncidentCount++;
             control.activeIncidentsLabel.setText("Active Fires: " + control.activeIncidentCount);
-        } else {
-            control.log.append(ZoneID + " extinguished \n");
-            control.activeIncidentCount--;
+        }
+    }
+
+    public void removeActiveFire(FireEvent fire) {
+        if (fire == null) {
+            return;
+        }
+
+        if (renderer.removeActiveFire(fire)) {
+            control.log.append(fire.zoneId + " extinguished \n");
+            control.activeIncidentCount = Math.max(0, control.activeIncidentCount - 1);
             control.activeIncidentsLabel.setText("Active Fires: " + control.activeIncidentCount);
         }
+    }
+
+    public void updateSimulationTime(LocalTime simulationTime) {
+        clock.updateSimulationTime(simulationTime);
+    }
+
+    public void showAllFiresExtinguished() {
+        control.completionLabel.setText("All fires have been extinguished");
+        control.log.append("All fires have been extinguished\n----\n");
+    }
+
+    public int getSpeed() {
+        return speed;
     }
 }

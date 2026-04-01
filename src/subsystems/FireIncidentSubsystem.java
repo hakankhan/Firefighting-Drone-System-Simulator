@@ -54,6 +54,7 @@ public class FireIncidentSubsystem implements Runnable {
 
             List<FireEvent> events = reader.read(inputFile);
             System.out.println("[FIRE] Loaded " + events.size() + " events from " + inputFile.getPath());
+            long fireIncidentCount = events.stream().filter(FireEvent::isFireIncident).count();
 
             for (FireEvent e : events) {
                 t.send(schedulerAddress, new Message(MessageType.FIRE_EVENT, e.id, senderId, e));
@@ -61,18 +62,23 @@ public class FireIncidentSubsystem implements Runnable {
             }
 
             Set<String> completed = new HashSet<>();
-            while (completed.size() < events.size() && !Thread.currentThread().isInterrupted()) {
+            while (completed.size() < fireIncidentCount && !Thread.currentThread().isInterrupted()) {
                 ReceivedMessage received = t.receive();
+                if (received.message == null) {
+                    continue;
+                }
                 if (!received.sender.equals(schedulerAddress)) {
                     System.out.println("[FIRE] Ignored packet from unexpected sender " + received.sender);
                     continue;
                 }
 
                 Message m = received.message;
-                if (m.type == MessageType.COMPLETE) {
+                if (m.type == MessageType.COMPLETE && m.fireEvent != null && m.fireEvent.isFireIncident()) {
                     completed.add(m.correlationId);
-                    System.out.println("[FIRE] Received COMPLETE (" + completed.size() + "/" + events.size()
+                    System.out.println("[FIRE] Received COMPLETE (" + completed.size() + "/" + fireIncidentCount
                             + "): " + m.correlationId);
+                } else if (m.type == MessageType.COMPLETE) {
+                    System.out.println("[FIRE] Ignored COMPLETE for non-fire event: " + m.correlationId);
                 } else {
                     System.out.println("[FIRE] Ignored message type: " + m.type);
                 }

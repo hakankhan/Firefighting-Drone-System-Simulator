@@ -1,6 +1,7 @@
 package subsystems;
 
 import io.IncidentCsvReader;
+import model.FaultType;
 import model.Message;
 import model.MessageType;
 import org.junit.jupiter.api.AfterEach;
@@ -50,6 +51,7 @@ public class FireIncidentSubsystemTest {
             assertEquals(MessageType.FIRE_EVENT, first.message.type);
             assertNotNull(first.message.fireEvent);
             assertEquals(1, first.message.fireEvent.zoneId);
+            assertEquals(FaultType.NOZZLE_JAMMED, first.message.fireEvent.faultType);
 
             finishFireSubsystem(schedulerTransport, fireAddress, first.message);
             stopThread(fireThread);
@@ -142,6 +144,44 @@ public class FireIncidentSubsystemTest {
         }
     }
 
+    @Test
+    public void fireSubsystem_terminatesAfterFireDetectedCompletes_only() throws Exception {
+        DatagramSocket schedulerSocket = new DatagramSocket(0);
+        DatagramSocket fireSocket = new DatagramSocket(0);
+
+        try {
+            schedulerSocket.setSoTimeout(SOCKET_TIMEOUT_MS);
+            fireSocket.setSoTimeout(SOCKET_TIMEOUT_MS);
+
+            UdpTransport schedulerTransport = new UdpTransport(schedulerSocket, new MessageCodec());
+            UdpTransport fireTransport = new UdpTransport(fireSocket, new MessageCodec());
+            TransportAddress schedulerAddress = addressFor(schedulerSocket);
+            TransportAddress fireAddress = addressFor(fireSocket);
+            File incidentsFile = makeIncidentsFile();
+
+            FireIncidentSubsystem fireSubsystem = new FireIncidentSubsystem(
+                    fireTransport,
+                    new IncidentCsvReader(),
+                    incidentsFile,
+                    schedulerAddress
+            );
+            Thread fireThread = new Thread(fireSubsystem, "FireIncidentSubsystemTest");
+            fireThread.start();
+
+            Message first = schedulerTransport.receive().message;
+            Message second = schedulerTransport.receive().message;
+
+            schedulerTransport.send(fireAddress,
+                    new Message(MessageType.COMPLETE, first.correlationId, "SCHEDULER", first.fireEvent));
+
+            fireThread.join(1000);
+            assertFalse(fireThread.isAlive(), "Fire subsystem thread should terminate after fire incidents complete");
+        } finally {
+            schedulerSocket.close();
+            fireSocket.close();
+        }
+    }
+
     private void finishFireSubsystem(UdpTransport schedulerTransport, TransportAddress fireAddress, Message firstMessage)
             throws Exception {
         Message second = schedulerTransport.receive().message;
@@ -155,9 +195,9 @@ public class FireIncidentSubsystemTest {
         File tempFile = File.createTempFile("fire_test", ".csv");
         tempFile.deleteOnExit();
         try (FileWriter writer = new FileWriter(tempFile)) {
-            writer.write("Time,Zone ID,Event type,Severity\n");
-            writer.write("14:03:15,1,FIRE_DETECTED,Low\n");
-            writer.write("14:10:00,2,DRONE_REQUEST,Moderate\n");
+            writer.write("Time,Zone ID,Event type,Severity,Fault\n");
+            writer.write("14:03:15,1,FIRE_DETECTED,Low,NOZZLE_JAMMED\n");
+            writer.write("14:10:00,2,DRONE_REQUEST,Moderate,NONE\n");
         }
         return tempFile;
     }
