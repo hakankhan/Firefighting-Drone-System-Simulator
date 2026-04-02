@@ -833,6 +833,8 @@ public class DroneSubsystem implements Runnable {
                 activeEvent == null ? null : activeEvent.id,
                 activeEvent == null ? null : activeEvent.severity,
                 activeEvent == null ? 0.0 : remainingLitresForEvent,
+                currentLitres,
+                CAPACITY_LITRES,
                 completedCount
         );
         t.send(schedulerAddress, new Message(MessageType.DRONE_STATUS, droneId, droneId, report));

@@ -44,6 +44,8 @@ public class MessageCodec {
                     + encodeNullable(s.currentAssignmentId) + "|"
                     + encodeNullable(s.currentAssignmentSeverity == null ? null : s.currentAssignmentSeverity.name())
                     + "|" + s.currentAssignmentRequiredLitres
+                    + "|" + s.currentAgentLitres
+                    + "|" + s.capacityLitres
                     + "|" + s.completedCount;
         }
 
@@ -114,21 +116,39 @@ public class MessageCodec {
                     return new Message(messageType, correlationId, senderId, fireEvent);
                 }
                 case PAYLOAD_DRONE_STATUS -> {
-                    if (fields.length != 13 && fields.length != 14) {
+                    if (fields.length != 13 && fields.length != 14 && fields.length != 16) {
                         throw new IllegalArgumentException("Invalid DRONE_STATUS payload message length: " + fields.length);
                     }
-                    DroneStatusReport droneStatus = new DroneStatusReport(
-                            fields[4],
-                            DroneOperationState.valueOf(fields[5]),
-                            Integer.parseInt(fields[6]),
-                            Integer.parseInt(fields[7]),
-                            Double.parseDouble(fields[8]),
-                            Double.parseDouble(fields[9]),
-                            decodeNullable(fields[10]),
-                            decodeNullableSeverity(fields[11]),
-                            fields.length == 14 ? Double.parseDouble(fields[12]) : 0.0,
-                            Integer.parseInt(fields.length == 14 ? fields[13] : fields[12])
-                    );
+                    DroneStatusReport droneStatus;
+                    if (fields.length == 16) {
+                        droneStatus = new DroneStatusReport(
+                                fields[4],
+                                DroneOperationState.valueOf(fields[5]),
+                                Integer.parseInt(fields[6]),
+                                Integer.parseInt(fields[7]),
+                                Double.parseDouble(fields[8]),
+                                Double.parseDouble(fields[9]),
+                                decodeNullable(fields[10]),
+                                decodeNullableSeverity(fields[11]),
+                                Double.parseDouble(fields[12]),
+                                Double.parseDouble(fields[13]),
+                                Double.parseDouble(fields[14]),
+                                Integer.parseInt(fields[15])
+                        );
+                    } else {
+                        droneStatus = new DroneStatusReport(
+                                fields[4],
+                                DroneOperationState.valueOf(fields[5]),
+                                Integer.parseInt(fields[6]),
+                                Integer.parseInt(fields[7]),
+                                Double.parseDouble(fields[8]),
+                                Double.parseDouble(fields[9]),
+                                decodeNullable(fields[10]),
+                                decodeNullableSeverity(fields[11]),
+                                fields.length == 14 ? Double.parseDouble(fields[12]) : 0.0,
+                                Integer.parseInt(fields.length == 14 ? fields[13] : fields[12])
+                        );
+                    }
                     return new Message(messageType, correlationId, senderId, droneStatus);
                 }
                 case PAYLOAD_SPEED -> {

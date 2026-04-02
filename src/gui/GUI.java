@@ -7,6 +7,8 @@ import model.Zone;
 
 import javax.swing.*;
 import java.awt.*;
+import java.text.DecimalFormat;
+import java.util.ArrayList;
 import java.time.LocalTime;
 import java.util.HashMap;
 import java.util.List;
@@ -14,6 +16,7 @@ import java.util.Map;
 import java.util.Objects;
 
 public class GUI {
+    private static final DecimalFormat LITRES_FORMAT = new DecimalFormat("0.0");
     private int scale;
     private int speed;
     private Clock clock;
@@ -22,49 +25,73 @@ public class GUI {
     private final Map<String, String> lastDroneLogState = new HashMap<>();
 
     private class ControlPanel extends JPanel {
+        private static final int CONTENT_WIDTH = 200;
         JSlider speedSlider, scaleSlider;
         JLabel speedSliderLabel, scaleSliderLabel, activeIncidentsLabel, completionLabel;
         JTextArea log;
+        JPanel droneStatusList;
+        JLabel emptyDroneStatusLabel;
         int activeIncidentCount = 0;
+        JScrollPane droneStatusScroll;
         JScrollPane logScroll;
+        final Map<String, DroneStatusRow> droneRows = new HashMap<>();
 
         ControlPanel() {
-            // panel with controls and info
             this.setBounds(960, 5, 220, 950);
             this.setBorder(BorderFactory.createLineBorder(Color.BLACK, 2));
+            this.setLayout(new BoxLayout(this, BoxLayout.Y_AXIS));
+            this.setBackground(Color.WHITE);
 
-            // make the speed slider
             speedSlider = new JSlider(0, 50, speed);
             speedSliderLabel = new JLabel("Speed: " + speed);
-
-            // make the scale slider
             scaleSlider = new JSlider(1, 100, scale);
             scaleSliderLabel = new JLabel("Scale: " + scale);
 
-            // make the log
             log = new JTextArea();
-//            log.setPreferredSize();
             log.setBorder(BorderFactory.createEmptyBorder(0, 5, 0, 5));
             log.setEditable(false);
             log.setLineWrap(true);
+            log.setWrapStyleWord(true);
             logScroll = new JScrollPane(log);
-            logScroll.setPreferredSize(new Dimension(200, 400));
+            configureComponent(logScroll, 360);
 
-            // setup clock
+            droneStatusList = new JPanel();
+            droneStatusList.setLayout(new BoxLayout(droneStatusList, BoxLayout.Y_AXIS));
+            droneStatusList.setBackground(Color.WHITE);
+            emptyDroneStatusLabel = new JLabel("No drones yet");
+            emptyDroneStatusLabel.setForeground(Color.GRAY);
+            emptyDroneStatusLabel.setAlignmentX(Component.LEFT_ALIGNMENT);
+            droneStatusScroll = new JScrollPane(droneStatusList);
+            configureComponent(droneStatusScroll, 250);
+
             clock = new Clock();
-            this.add(clock);
-            this.add(speedSliderLabel);
-            this.add(speedSlider);
-            this.add(scaleSliderLabel);
-            this.add(scaleSlider);
+            configureComponent(clock, 35);
+            configureComponent(speedSliderLabel, 18);
+            configureComponent(speedSlider, 45);
+            configureComponent(scaleSliderLabel, 18);
+            configureComponent(scaleSlider, 45);
 
             activeIncidentsLabel = new JLabel("Active Fires: 0");
-            this.add(activeIncidentsLabel);
+            configureComponent(activeIncidentsLabel, 18);
             completionLabel = new JLabel(" ");
-            this.add(completionLabel);
-            this.add(logScroll);
+            configureComponent(completionLabel, 18);
 
-            // update scale when slider released
+            add(Box.createVerticalStrut(8));
+            add(clock);
+            add(speedSliderLabel);
+            add(speedSlider);
+            add(scaleSliderLabel);
+            add(scaleSlider);
+            add(activeIncidentsLabel);
+            add(completionLabel);
+            add(Box.createVerticalStrut(8));
+            add(sectionLabel("Drone Status"));
+            add(droneStatusScroll);
+            add(Box.createVerticalStrut(8));
+            add(sectionLabel("Event Log"));
+            add(logScroll);
+            rebuildDroneStatusList();
+
             scaleSlider.addChangeListener(e -> {
                 if (!scaleSlider.getValueIsAdjusting()) {
                     scale = scaleSlider.getValue();
@@ -85,7 +112,123 @@ public class GUI {
                     }
                 }
             });
+        }
 
+        private JLabel sectionLabel(String text) {
+            JLabel label = new JLabel(text);
+            label.setFont(label.getFont().deriveFont(Font.BOLD));
+            configureComponent(label, 20);
+            return label;
+        }
+
+        private void configureComponent(JComponent component, int height) {
+            component.setAlignmentX(Component.LEFT_ALIGNMENT);
+            Dimension size = new Dimension(CONTENT_WIDTH, height);
+            component.setPreferredSize(size);
+            component.setMaximumSize(size);
+        }
+
+        private void updateDroneStatus(DroneStatusReport status) {
+            DroneStatusRow row = droneRows.computeIfAbsent(status.droneId, DroneStatusRow::new);
+            row.update(status);
+            rebuildDroneStatusList();
+        }
+
+        private void removeDroneStatus(String droneId) {
+            if (droneRows.remove(droneId) != null) {
+                rebuildDroneStatusList();
+            }
+        }
+
+        private void rebuildDroneStatusList() {
+            droneStatusList.removeAll();
+            if (droneRows.isEmpty()) {
+                droneStatusList.add(emptyDroneStatusLabel);
+            } else {
+                List<String> droneIds = new ArrayList<>(droneRows.keySet());
+                droneIds.sort(String::compareTo);
+                for (String droneId : droneIds) {
+                    droneStatusList.add(droneRows.get(droneId));
+                    droneStatusList.add(Box.createVerticalStrut(6));
+                }
+            }
+            droneStatusList.revalidate();
+            droneStatusList.repaint();
+        }
+    }
+
+    private static class DroneStatusRow extends JPanel {
+        private static final int BAR_SCALE = 1000;
+
+        private final JLabel droneIdLabel;
+        private final JLabel stateLabel;
+        private final JProgressBar agentBar;
+        private final JLabel litresLabel;
+
+        private DroneStatusRow(String droneId) {
+            setLayout(new BoxLayout(this, BoxLayout.Y_AXIS));
+            setAlignmentX(Component.LEFT_ALIGNMENT);
+            setBackground(Color.WHITE);
+            setBorder(BorderFactory.createCompoundBorder(
+                    BorderFactory.createLineBorder(new Color(210, 210, 210)),
+                    BorderFactory.createEmptyBorder(6, 6, 6, 6)
+            ));
+            setMaximumSize(new Dimension(200, 56));
+
+            JPanel topRow = new JPanel(new BorderLayout(6, 0));
+            topRow.setOpaque(false);
+            droneIdLabel = new JLabel(droneId);
+            droneIdLabel.setFont(droneIdLabel.getFont().deriveFont(Font.BOLD, 12f));
+            stateLabel = new JLabel();
+            stateLabel.setForeground(new Color(75, 75, 75));
+            stateLabel.setFont(stateLabel.getFont().deriveFont(11f));
+            topRow.add(droneIdLabel, BorderLayout.WEST);
+            topRow.add(stateLabel, BorderLayout.EAST);
+
+            JPanel bottomRow = new JPanel(new BorderLayout(6, 0));
+            bottomRow.setOpaque(false);
+            agentBar = new JProgressBar(0, BAR_SCALE);
+            agentBar.setStringPainted(false);
+            agentBar.setPreferredSize(new Dimension(110, 14));
+            litresLabel = new JLabel();
+            litresLabel.setFont(litresLabel.getFont().deriveFont(11f));
+            bottomRow.add(agentBar, BorderLayout.CENTER);
+            bottomRow.add(litresLabel, BorderLayout.EAST);
+
+            add(topRow);
+            add(Box.createVerticalStrut(4));
+            add(bottomRow);
+        }
+
+        private void update(DroneStatusReport status) {
+            stateLabel.setText(formatState(status.state));
+            double capacity = Math.max(0.0, status.capacityLitres);
+            double current = Math.max(0.0, Math.min(status.currentAgentLitres, capacity > 0.0 ? capacity : status.currentAgentLitres));
+            int value = capacity <= 0.0 ? 0 : (int) Math.round((current / capacity) * BAR_SCALE);
+            agentBar.setValue(Math.max(0, Math.min(BAR_SCALE, value)));
+            litresLabel.setText(LITRES_FORMAT.format(current) + " / " + LITRES_FORMAT.format(capacity) + " L");
+        }
+
+        private static String formatState(Enum<?> state) {
+            if (state == null) {
+                return "Unknown";
+            }
+
+            String[] words = state.name().toLowerCase().split("_");
+            StringBuilder builder = new StringBuilder();
+            for (String word : words) {
+                if (word.isEmpty()) {
+                    continue;
+                }
+                if (builder.length() > 0) {
+                    builder.append(' ');
+                }
+                builder.append(Character.toUpperCase(word.charAt(0)));
+                if (word.length() > 1) {
+                    builder.append(word.substring(1));
+                }
+            }
+            return builder.toString();
         }
     }
 
@@ -127,66 +270,82 @@ public class GUI {
 
 
     public void updateDrone(DroneStatusReport status) {
-        renderer.updateDrone(status);
-        String summary = status.state + "|" + status.currentZoneId + "|" + status.currentAssignmentId;
-        String previous = lastDroneLogState.put(status.droneId, summary);
-        if (!Objects.equals(previous, summary)) {
-            control.log.append(status.droneId + " State: " + status.state + " Zone: " + status.currentZoneId + "\n----\n");
-        }
+        SwingUtilities.invokeLater(() -> {
+            renderer.updateDrone(status);
+            control.updateDroneStatus(status);
+            String summary = status.state + "|" + status.currentZoneId + "|" + status.currentAssignmentId;
+            String previous = lastDroneLogState.put(status.droneId, summary);
+            if (!Objects.equals(previous, summary)) {
+                control.log.append(status.droneId + " State: " + status.state + " Zone: " + status.currentZoneId + "\n----\n");
+            }
+        });
     }
 
     public void showDroneFault(String droneId, FaultType fault) {
-        if (renderer.showDroneFault(droneId, fault)) {
-            control.log.append(droneId + " Fault: " + fault + "\n----\n");
-        }
+        SwingUtilities.invokeLater(() -> {
+            if (renderer.showDroneFault(droneId, fault)) {
+                control.log.append(droneId + " Fault: " + fault + "\n----\n");
+            }
+        });
     }
 
     public void clearDroneFault(String droneId) {
-        if (renderer.clearDroneFault(droneId)) {
-            control.log.append(droneId + " Fault Cleared\n----\n");
-        }
+        SwingUtilities.invokeLater(() -> {
+            if (renderer.clearDroneFault(droneId)) {
+                control.log.append(droneId + " Fault Cleared\n----\n");
+            }
+        });
     }
 
     public void removeDrone(String droneId) {
-        if (renderer.removeDrone(droneId)) {
-            lastDroneLogState.remove(droneId);
-            control.log.append(droneId + " Removed\n----\n");
-        }
+        SwingUtilities.invokeLater(() -> {
+            if (renderer.removeDrone(droneId)) {
+                control.removeDroneStatus(droneId);
+                lastDroneLogState.remove(droneId);
+                control.log.append(droneId + " Removed\n----\n");
+            }
+        });
     }
 
 
     public void setZones(List<Zone> zones) {
-        renderer.setZones(zones);
+        SwingUtilities.invokeLater(() -> renderer.setZones(zones));
     }
 
     public void addActiveFire(FireEvent fire) {
-        renderer.addActiveFire(fire);
-        if (fire != null) {
-            control.log.append("ID: " + fire.id + ",Zone: " + fire.zoneId + ",Sev: " + fire.severity + '\n');
-            control.activeIncidentCount++;
-            control.activeIncidentsLabel.setText("Active Fires: " + control.activeIncidentCount);
-        }
+        SwingUtilities.invokeLater(() -> {
+            renderer.addActiveFire(fire);
+            if (fire != null) {
+                control.log.append("ID: " + fire.id + ",Zone: " + fire.zoneId + ",Sev: " + fire.severity + '\n');
+                control.activeIncidentCount++;
+                control.activeIncidentsLabel.setText("Active Fires: " + control.activeIncidentCount);
+            }
+        });
     }
 
     public void removeActiveFire(FireEvent fire) {
-        if (fire == null) {
-            return;
-        }
+        SwingUtilities.invokeLater(() -> {
+            if (fire == null) {
+                return;
+            }
 
-        if (renderer.removeActiveFire(fire)) {
-            control.log.append(fire.zoneId + " extinguished \n");
-            control.activeIncidentCount = Math.max(0, control.activeIncidentCount - 1);
-            control.activeIncidentsLabel.setText("Active Fires: " + control.activeIncidentCount);
-        }
+            if (renderer.removeActiveFire(fire)) {
+                control.log.append(fire.zoneId + " extinguished \n");
+                control.activeIncidentCount = Math.max(0, control.activeIncidentCount - 1);
+                control.activeIncidentsLabel.setText("Active Fires: " + control.activeIncidentCount);
+            }
+        });
     }
 
     public void updateSimulationTime(LocalTime simulationTime) {
-        clock.updateSimulationTime(simulationTime);
+        SwingUtilities.invokeLater(() -> clock.updateSimulationTime(simulationTime));
     }
 
     public void showAllFiresExtinguished() {
-        control.completionLabel.setText("All fires have been extinguished");
-        control.log.append("All fires have been extinguished\n----\n");
+        SwingUtilities.invokeLater(() -> {
+            control.completionLabel.setText("All fires have been extinguished");
+            control.log.append("All fires have been extinguished\n----\n");
+        });
     }
 
     public int getSpeed() {
