@@ -193,20 +193,26 @@ public class GUI {
                     BorderFactory.createLineBorder(new Color(210, 210, 210)),
                     BorderFactory.createEmptyBorder(6, 6, 6, 6)
             ));
-            setMaximumSize(new Dimension(200, 56));
+            setMaximumSize(new Dimension(200, 74));
 
-            JPanel topRow = new JPanel(new BorderLayout(6, 0));
-            topRow.setOpaque(false);
+            JPanel textBlock = new JPanel();
+            textBlock.setLayout(new BoxLayout(textBlock, BoxLayout.Y_AXIS));
+            textBlock.setOpaque(false);
+            textBlock.setAlignmentX(Component.LEFT_ALIGNMENT);
             droneIdLabel = new JLabel(droneId);
             droneIdLabel.setFont(droneIdLabel.getFont().deriveFont(Font.BOLD, 12f));
             stateLabel = new JLabel();
             stateLabel.setForeground(new Color(75, 75, 75));
             stateLabel.setFont(stateLabel.getFont().deriveFont(11f));
-            topRow.add(droneIdLabel, BorderLayout.WEST);
-            topRow.add(stateLabel, BorderLayout.EAST);
+            droneIdLabel.setAlignmentX(Component.LEFT_ALIGNMENT);
+            stateLabel.setAlignmentX(Component.LEFT_ALIGNMENT);
+            textBlock.add(droneIdLabel);
+            textBlock.add(Box.createVerticalStrut(2));
+            textBlock.add(stateLabel);
 
             JPanel bottomRow = new JPanel(new BorderLayout(6, 0));
             bottomRow.setOpaque(false);
+            bottomRow.setAlignmentX(Component.LEFT_ALIGNMENT);
             agentBar = new JProgressBar(0, BAR_SCALE);
             agentBar.setStringPainted(false);
             agentBar.setPreferredSize(new Dimension(110, 14));
@@ -215,7 +221,7 @@ public class GUI {
             bottomRow.add(agentBar, BorderLayout.CENTER);
             bottomRow.add(litresLabel, BorderLayout.EAST);
 
-            add(topRow);
+            add(textBlock);
             add(Box.createVerticalStrut(4));
             add(bottomRow);
         }
