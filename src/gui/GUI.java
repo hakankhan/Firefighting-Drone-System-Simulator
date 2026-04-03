@@ -33,10 +33,12 @@ public class GUI {
     private class ControlPanel extends JPanel {
         private static final int CONTENT_WIDTH = 200;
         private static final int EVENT_LOG_HEIGHT = 410;
+        private static final int METRICS_HEIGHT = 170;
         private static final int BOTTOM_PADDING = 12;
         JSlider speedSlider, scaleSlider;
         JLabel speedSliderLabel, scaleSliderLabel, activeIncidentsLabel, completionLabel;
         JTextArea log;
+        JTextArea metrics;
         JPanel droneStatusList;
         JLabel emptyDroneStatusLabel;
         int activeIncidentCount = 0;
@@ -61,6 +63,15 @@ public class GUI {
             log.setWrapStyleWord(true);
             logScroll = new JScrollPane(log);
             configureComponent(logScroll, EVENT_LOG_HEIGHT);
+
+            metrics = new JTextArea();
+            metrics.setBorder(BorderFactory.createEmptyBorder(4, 5, 4, 5));
+            metrics.setEditable(false);
+            metrics.setLineWrap(true);
+            metrics.setWrapStyleWord(true);
+            metrics.setText("Metrics will appear when the simulation ends.");
+            JScrollPane metricsScroll = new JScrollPane(metrics);
+            configureComponent(metricsScroll, METRICS_HEIGHT);
 
             droneStatusList = new JPanel();
             droneStatusList.setLayout(new BoxLayout(droneStatusList, BoxLayout.Y_AXIS));
@@ -91,6 +102,9 @@ public class GUI {
             add(scaleSlider);
             add(activeIncidentsLabel);
             add(completionLabel);
+            add(Box.createVerticalStrut(8));
+            add(sectionLabel("Final Metrics"));
+            add(metricsScroll);
             add(Box.createVerticalStrut(8));
             add(sectionLabel("Drone Status"));
             add(droneStatusScroll);
@@ -368,6 +382,26 @@ public class GUI {
         SwingUtilities.invokeLater(() -> {
             control.completionLabel.setText("All fires have been extinguished");
             control.log.append("All fires have been extinguished\n----\n");
+        });
+    }
+
+    public void appendEventMetricLog(String line) {
+        SwingUtilities.invokeLater(() -> {
+            if (line == null || line.isBlank()) {
+                return;
+            }
+            control.log.append(line + "\n----\n");
+        });
+    }
+
+    public void showFinalMetrics(List<String> metricLines) {
+        SwingUtilities.invokeLater(() -> {
+            if (metricLines == null || metricLines.isEmpty()) {
+                control.metrics.setText("No metrics available.");
+                return;
+            }
+            control.metrics.setText(String.join("\n", metricLines));
+            control.metrics.setCaretPosition(0);
         });
     }
 

@@ -1,5 +1,6 @@
 package subsystems;
 
+import metrics.SimulationMetricsSnapshot;
 import model.DroneOperationState;
 import model.DroneStatusReport;
 import model.EventType;
@@ -420,6 +421,192 @@ public class SchedulerSubsystemTest {
         }
     }
 
+    @Test
+    public void scheduler_tracksAverageAndMaximumResponseTimeFromFirstArrivalOnly() throws Exception {
+        DatagramSocket schedulerSocket = new DatagramSocket(0);
+        DatagramSocket droneSocket = new DatagramSocket(0);
+        DatagramSocket fireSocket = new DatagramSocket(0);
+
+        try {
+            schedulerSocket.setSoTimeout(SOCKET_TIMEOUT_MS);
+            droneSocket.setSoTimeout(SOCKET_TIMEOUT_MS);
+            fireSocket.setSoTimeout(SOCKET_TIMEOUT_MS);
+
+            UdpTransport schedulerTransport = new UdpTransport(schedulerSocket, new MessageCodec());
+            UdpTransport droneTransport = new UdpTransport(droneSocket, new MessageCodec());
+            UdpTransport fireTransport = new UdpTransport(fireSocket, new MessageCodec());
+            TransportAddress schedulerAddress = addressFor(schedulerSocket);
+
+            SchedulerSubsystem scheduler = new SchedulerSubsystem(schedulerTransport, makeZonesFile(), null, ASSIGN_ACK_TIMEOUT_MS);
+            Thread schedulerThread = startScheduler(scheduler);
+
+            droneTransport.send(schedulerAddress, idleStatusMessage("DRONE-1", 0, 0));
+            fireTransport.send(schedulerAddress, fireEventMessage("FIRE-1", "14:03:15", 1, Severity.Low));
+            ReceivedMessage firstAssignment = receiveUntilType(droneTransport, MessageType.ASSIGN, 5);
+            assertEquals("FIRE-1", firstAssignment.message.correlationId);
+            droneTransport.send(schedulerAddress, assignAckMessage("DRONE-1", "FIRE-1"));
+            Thread.sleep(70);
+            droneTransport.send(schedulerAddress, droneArrivedMessage("DRONE-1", "FIRE-1"));
+            Thread.sleep(90);
+            droneTransport.send(schedulerAddress, droneArrivedMessage("DRONE-1", "FIRE-1"));
+
+            fireTransport.send(schedulerAddress, fireEventMessage("FIRE-2", "14:03:15", 2, Severity.Low));
+            ReceivedMessage secondAssignment = receiveUntilType(droneTransport, MessageType.ASSIGN, 5);
+            assertEquals("FIRE-2", secondAssignment.message.correlationId);
+            droneTransport.send(schedulerAddress, assignAckMessage("DRONE-1", "FIRE-2"));
+            Thread.sleep(140);
+            droneTransport.send(schedulerAddress, droneArrivedMessage("DRONE-1", "FIRE-2"));
+            Thread.sleep(40);
+
+            SimulationMetricsSnapshot snapshot = scheduler.getSimulationMetricsSnapshot();
+            assertNotNull(snapshot.getAverageEventResponseSeconds());
+            assertNotNull(snapshot.getMaximumEventResponseSeconds());
+            assertTrue(snapshot.getAverageEventResponseSeconds() >= 0.09
+                    && snapshot.getAverageEventResponseSeconds() <= 0.13);
+            assertTrue(snapshot.getMaximumEventResponseSeconds() >= 0.13
+                    && snapshot.getMaximumEventResponseSeconds() <= 0.18);
+
+            stopScheduler(schedulerThread, schedulerTransport);
+        } finally {
+            schedulerSocket.close();
+            droneSocket.close();
+            fireSocket.close();
+        }
+    }
+
+    @Test
+    public void scheduler_tracksAverageAndMaximumCompletionTime() throws Exception {
+        DatagramSocket schedulerSocket = new DatagramSocket(0);
+        DatagramSocket droneSocket = new DatagramSocket(0);
+        DatagramSocket fireSocket = new DatagramSocket(0);
+
+        try {
+            schedulerSocket.setSoTimeout(SOCKET_TIMEOUT_MS);
+            droneSocket.setSoTimeout(SOCKET_TIMEOUT_MS);
+            fireSocket.setSoTimeout(SOCKET_TIMEOUT_MS);
+
+            UdpTransport schedulerTransport = new UdpTransport(schedulerSocket, new MessageCodec());
+            UdpTransport droneTransport = new UdpTransport(droneSocket, new MessageCodec());
+            UdpTransport fireTransport = new UdpTransport(fireSocket, new MessageCodec());
+            TransportAddress schedulerAddress = addressFor(schedulerSocket);
+
+            SchedulerSubsystem scheduler = new SchedulerSubsystem(schedulerTransport, makeZonesFile(), null, ASSIGN_ACK_TIMEOUT_MS);
+            Thread schedulerThread = startScheduler(scheduler);
+
+            droneTransport.send(schedulerAddress, idleStatusMessage("DRONE-1", 0, 0));
+            fireTransport.send(schedulerAddress, fireEventMessage("FIRE-1", "14:03:15", 1, Severity.Low));
+            ReceivedMessage firstAssignment = receiveUntilType(droneTransport, MessageType.ASSIGN, 5);
+            assertEquals("FIRE-1", firstAssignment.message.correlationId);
+            droneTransport.send(schedulerAddress, assignAckMessage("DRONE-1", "FIRE-1"));
+            Thread.sleep(90);
+            droneTransport.send(schedulerAddress, fireCompleteMessage("DRONE-1", "FIRE-1", "14:03:15", 1, Severity.Low));
+
+            droneTransport.send(schedulerAddress, idleStatusMessage("DRONE-1", 0, 1));
+            fireTransport.send(schedulerAddress, fireEventMessage("FIRE-2", "14:03:15", 2, Severity.Low));
+            ReceivedMessage secondAssignment = receiveUntilType(droneTransport, MessageType.ASSIGN, 5);
+            assertEquals("FIRE-2", secondAssignment.message.correlationId);
+            droneTransport.send(schedulerAddress, assignAckMessage("DRONE-1", "FIRE-2"));
+            Thread.sleep(150);
+            droneTransport.send(schedulerAddress, fireCompleteMessage("DRONE-1", "FIRE-2", "14:03:16", 2, Severity.Low));
+            Thread.sleep(40);
+
+            SimulationMetricsSnapshot snapshot = scheduler.getSimulationMetricsSnapshot();
+            assertNotNull(snapshot.getAverageEventCompletionSeconds());
+            assertNotNull(snapshot.getMaximumEventCompletionSeconds());
+            assertTrue(snapshot.getAverageEventCompletionSeconds() >= 0.10
+                    && snapshot.getAverageEventCompletionSeconds() <= 0.14);
+            assertTrue(snapshot.getMaximumEventCompletionSeconds() >= 0.14
+                    && snapshot.getMaximumEventCompletionSeconds() <= 0.18);
+
+            stopScheduler(schedulerThread, schedulerTransport);
+        } finally {
+            schedulerSocket.close();
+            droneSocket.close();
+            fireSocket.close();
+        }
+    }
+
+    @Test
+    public void scheduler_tracksDroneUtilizationFromObservedStates() throws Exception {
+        DatagramSocket schedulerSocket = new DatagramSocket(0);
+        DatagramSocket droneSocket = new DatagramSocket(0);
+        DatagramSocket fireSocket = new DatagramSocket(0);
+
+        try {
+            schedulerSocket.setSoTimeout(SOCKET_TIMEOUT_MS);
+            droneSocket.setSoTimeout(SOCKET_TIMEOUT_MS);
+            fireSocket.setSoTimeout(SOCKET_TIMEOUT_MS);
+
+            UdpTransport schedulerTransport = new UdpTransport(schedulerSocket, new MessageCodec());
+            UdpTransport droneTransport = new UdpTransport(droneSocket, new MessageCodec());
+            UdpTransport fireTransport = new UdpTransport(fireSocket, new MessageCodec());
+            TransportAddress schedulerAddress = addressFor(schedulerSocket);
+
+            SchedulerSubsystem scheduler = new SchedulerSubsystem(schedulerTransport, makeZonesFile(), null, ASSIGN_ACK_TIMEOUT_MS);
+            Thread schedulerThread = startScheduler(scheduler);
+
+            fireTransport.send(schedulerAddress, fireEventMessage("FIRE-1", "14:03:15", 1, Severity.Low));
+            droneTransport.send(schedulerAddress, idleStatusMessage("DRONE-1", 0, 0));
+            receiveUntilType(droneTransport, MessageType.ASSIGN, 5);
+            Thread.sleep(60);
+            droneTransport.send(schedulerAddress, enRouteStatusMessage("DRONE-1", 0, 1, "FIRE-1", Severity.Low, 0));
+            Thread.sleep(110);
+            droneTransport.send(schedulerAddress, idleStatusMessage("DRONE-1", 1, 0));
+            Thread.sleep(40);
+
+            SimulationMetricsSnapshot snapshot = scheduler.getSimulationMetricsSnapshot();
+            Double utilization = snapshot.getDroneUtilizationPercentages().get("DRONE-1");
+            assertNotNull(utilization);
+            assertTrue(utilization >= 55.0 && utilization <= 75.0);
+
+            stopScheduler(schedulerThread, schedulerTransport);
+        } finally {
+            schedulerSocket.close();
+            droneSocket.close();
+            fireSocket.close();
+        }
+    }
+
+    @Test
+    public void scheduler_ignoresNonFireEventsInTimingMetrics() throws Exception {
+        DatagramSocket schedulerSocket = new DatagramSocket(0);
+        DatagramSocket droneSocket = new DatagramSocket(0);
+        DatagramSocket fireSocket = new DatagramSocket(0);
+
+        try {
+            schedulerSocket.setSoTimeout(SOCKET_TIMEOUT_MS);
+            droneSocket.setSoTimeout(SOCKET_TIMEOUT_MS);
+            fireSocket.setSoTimeout(SOCKET_TIMEOUT_MS);
+
+            UdpTransport schedulerTransport = new UdpTransport(schedulerSocket, new MessageCodec());
+            UdpTransport droneTransport = new UdpTransport(droneSocket, new MessageCodec());
+            UdpTransport fireTransport = new UdpTransport(fireSocket, new MessageCodec());
+            TransportAddress schedulerAddress = addressFor(schedulerSocket);
+
+            SchedulerSubsystem scheduler = new SchedulerSubsystem(schedulerTransport, makeZonesFile(), null, ASSIGN_ACK_TIMEOUT_MS);
+            Thread schedulerThread = startScheduler(scheduler);
+
+            fireTransport.send(schedulerAddress, fireEventMessage(
+                    "REQ-1", "14:03:15", 1, Severity.None, EventType.DRONE_REQUEST, FaultType.NONE));
+            Thread.sleep(50);
+            droneTransport.send(schedulerAddress, droneArrivedMessage("DRONE-1", "REQ-1"));
+            droneTransport.send(schedulerAddress, fireCompleteMessage("DRONE-1", "REQ-1", "14:03:15", 1, Severity.None));
+            Thread.sleep(40);
+
+            SimulationMetricsSnapshot snapshot = scheduler.getSimulationMetricsSnapshot();
+            assertNull(snapshot.getAverageEventResponseSeconds());
+            assertNull(snapshot.getMaximumEventResponseSeconds());
+            assertNull(snapshot.getAverageEventCompletionSeconds());
+            assertNull(snapshot.getMaximumEventCompletionSeconds());
+
+            stopScheduler(schedulerThread, schedulerTransport);
+        } finally {
+            schedulerSocket.close();
+            droneSocket.close();
+            fireSocket.close();
+        }
+    }
+
     private Thread startScheduler(SchedulerSubsystem scheduler) {
         Thread thread = new Thread(scheduler, "SchedulerTestThread");
         thread.start();
@@ -458,29 +645,46 @@ public class SchedulerSubsystemTest {
     }
 
     private Message fireEventMessage(String fireId, int zoneId, Severity severity) {
-        return fireEventMessage(fireId, zoneId, severity, EventType.FIRE_DETECTED, FaultType.NONE);
+        return fireEventMessage(fireId, "14:03:15", zoneId, severity, EventType.FIRE_DETECTED, FaultType.NONE);
+    }
+
+    private Message fireEventMessage(String fireId, String time, int zoneId, Severity severity) {
+        return fireEventMessage(fireId, time, zoneId, severity, EventType.FIRE_DETECTED, FaultType.NONE);
     }
 
     private Message fireEventMessage(String fireId, int zoneId, Severity severity, EventType eventType, FaultType faultType) {
+        return fireEventMessage(fireId, "14:03:15", zoneId, severity, eventType, faultType);
+    }
+
+    private Message fireEventMessage(String fireId, String time, int zoneId, Severity severity,
+                                     EventType eventType, FaultType faultType) {
         return new Message(
                 MessageType.FIRE_EVENT,
                 fireId,
                 "FIRE",
-                new FireEvent(fireId, "14:03:15", zoneId, eventType, severity, faultType)
+                new FireEvent(fireId, time, zoneId, eventType, severity, faultType)
         );
     }
 
     private Message fireCompleteMessage(String droneId, String fireId, int zoneId, Severity severity) {
+        return fireCompleteMessage(droneId, fireId, "14:03:15", zoneId, severity);
+    }
+
+    private Message fireCompleteMessage(String droneId, String fireId, String time, int zoneId, Severity severity) {
         return new Message(
                 MessageType.COMPLETE,
                 fireId,
                 droneId,
-                new FireEvent(fireId, "14:03:15", zoneId, EventType.FIRE_DETECTED, severity)
+                new FireEvent(fireId, time, zoneId, EventType.FIRE_DETECTED, severity)
         );
     }
 
     private Message assignAckMessage(String droneId, String fireId) {
         return new Message(MessageType.ASSIGN_ACK, fireId, droneId, (FireEvent) null);
+    }
+
+    private Message droneArrivedMessage(String droneId, String fireId) {
+        return new Message(MessageType.DRONE_ARRIVED, fireId, droneId, (FireEvent) null);
     }
 
     private ReceivedMessage receiveUntilType(UdpTransport transport, MessageType expectedType, int maxMessages) throws Exception {

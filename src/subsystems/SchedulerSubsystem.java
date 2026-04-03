@@ -2,6 +2,8 @@ package subsystems;
 
 import gui.GUI;
 import io.ZoneCsvReader;
+import metrics.SimulationMetricsSnapshot;
+import metrics.SimulationMetricsTracker;
 import model.DroneOperationState;
 import model.DroneStatusReport;
 import model.FaultType;
@@ -20,6 +22,7 @@ import java.io.IOException;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
+import java.text.DecimalFormat;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -39,6 +42,7 @@ public class SchedulerSubsystem implements Runnable {
     private static final long SIMULATION_TICK_SECONDS = 1L;
     private static final DateTimeFormatter LOG_TIME_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss.SSS");
     private static final DateTimeFormatter SIMULATION_TIME_FORMAT = DateTimeFormatter.ofPattern("HH:mm:ss");
+    private static final DecimalFormat METRIC_SECONDS_FORMAT = new DecimalFormat("0.00");
 
     private enum SchedulerState {
         READY,
@@ -129,6 +133,7 @@ public class SchedulerSubsystem implements Runnable {
     private final ZoneCsvReader reader;
     private final File zoneInput;
     private final int assignAckTimeoutMs;
+    private final SimulationMetricsTracker metricsTracker = new SimulationMetricsTracker();
     private final GUI gui;
     private List<Zone> zones;
     private volatile TransportAddress fireAddress;
@@ -242,6 +247,7 @@ public class SchedulerSubsystem implements Runnable {
 
         System.out.println("[SCHEDULER] Received FIRE_EVENT " + event.id + " for zone " + event.zoneId
                 + " at " + timestamp);
+        metricsTracker.recordEventCreated(event, timestamp);
         dispatchDueEvents();
     }
 
@@ -280,6 +286,8 @@ public class SchedulerSubsystem implements Runnable {
             handOffPartialFireIfPossible(record);
         }
 
+        metricsTracker.recordDroneStatus(droneId, report.state, currentSimulationTime);
+
         if (gui != null) {
             gui.updateDrone(record.statusReport);
         }
@@ -300,6 +308,9 @@ public class SchedulerSubsystem implements Runnable {
 
     private void onComplete(ReceivedMessage received) throws IOException {
         Message message = received.message;
+        Double priorCompletionSeconds = metricsTracker.completionSecondsFor(message.correlationId);
+        metricsTracker.recordCompletion(message.correlationId, currentSimulationTime);
+        maybeLogEventCompletionMetric(message, priorCompletionSeconds);
         DroneRecord record = drones.get(message.senderId);
         if (record != null) {
             record.assignedEvent = null;
@@ -332,6 +343,9 @@ public class SchedulerSubsystem implements Runnable {
 
     private void onDroneArrived(ReceivedMessage received) {
         Message message = received.message;
+        Double priorResponseSeconds = metricsTracker.responseSecondsFor(message.correlationId);
+        metricsTracker.recordFirstArrival(message.correlationId, currentSimulationTime);
+        maybeLogEventResponseMetric(message.correlationId, priorResponseSeconds);
         System.out.println("[SCHEDULER] Drone " + message.senderId
                 + " arrived at zone for event " + message.correlationId);
     }
@@ -717,6 +731,10 @@ public class SchedulerSubsystem implements Runnable {
         }
 
         shutdownIssued = true;
+        metricsTracker.finalizeAt(currentSimulationTime);
+        if (gui != null) {
+            gui.showFinalMetrics(metricsTracker.toDisplayLines());
+        }
         if (gui != null) {
             for (DroneRecord record : drones.values()) {
                 if (record.unreachable) {
@@ -887,6 +905,30 @@ public class SchedulerSubsystem implements Runnable {
                 + " fireId=" + fireId + " droneId=" + droneId + suffix);
     }
 
+    private void maybeLogEventResponseMetric(String eventId, Double priorResponseSeconds) {
+        if (gui == null || priorResponseSeconds != null) {
+            return;
+        }
+
+        Double responseSeconds = metricsTracker.responseSecondsFor(eventId);
+        if (responseSeconds != null) {
+            gui.appendEventMetricLog(eventId + " response time: "
+                    + METRIC_SECONDS_FORMAT.format(responseSeconds) + " s");
+        }
+    }
+
+    private void maybeLogEventCompletionMetric(Message message, Double priorCompletionSeconds) {
+        if (gui == null || priorCompletionSeconds != null || !affectsFireState(message.fireEvent)) {
+            return;
+        }
+
+        Double completionSeconds = metricsTracker.completionSecondsFor(message.correlationId);
+        if (completionSeconds != null) {
+            gui.appendEventMetricLog(message.correlationId + " completion time: "
+                    + METRIC_SECONDS_FORMAT.format(completionSeconds) + " s");
+        }
+    }
+
     private void showLiveFaultMarker(String droneId, FireEvent event) {
         if (gui == null || event == null) {
             return;
@@ -936,6 +978,10 @@ public class SchedulerSubsystem implements Runnable {
             listenerThread.interrupt();
         }
         t.close();
+    }
+
+    synchronized SimulationMetricsSnapshot getSimulationMetricsSnapshot() {
+        return metricsTracker.snapshot();
     }
 
     public static void main(String[] args) {
