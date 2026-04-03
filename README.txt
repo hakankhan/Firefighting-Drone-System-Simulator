@@ -19,11 +19,19 @@ SYSC-3303:G1
 - Random Hygaard – 101273397  
   Worked on:
 
+## Team Responsibilities
+
+- Scheduler and coordination logic: assignment flow, retries, rerouting, return-to-base coordination, and simulation shutdown
+- Drone subsystem: state machine, travel/refill/fault handling, telemetry, and agent-capacity enforcement
+- Fire incident subsystem: CSV playback, timed event injection, and completion tracking
+- GUI and visualization: zone rendering, live drone/fault/fire updates, event log, metrics display, and per-drone agent amount display
+- Diagrams and documentation: UML diagrams, testing notes, and iteration deliverables
+
 ---
 
 ## Overview
 
-Iteration 4 builds on the distributed UDP architecture introduced in Iteration 3 and expands the system into a timed fault-tolerant simulation of coordinated firefighting drones.
+Iteration 5 builds on the distributed UDP architecture introduced earlier and expands the system into a timed, fault-tolerant simulation of coordinated firefighting drones with a finalized GUI and end-of-run performance metrics.
 
 - Scheduler Subsystem
 - Drone Subsystem
@@ -36,22 +44,24 @@ The system now supports:
 - Timed playback of `FIRE_DETECTED` and `DRONE_REQUEST` events from CSV input
 - Operational fault injection and recovery for `DRONE_STUCK_MID_FLIGHT`, `NOZZLE_JAMMED`, `PACKET_LOSS`, and `CORRUPTED_MESSAGE`
 - Reliable assignment flow using `ASSIGN`, `ASSIGN_ACK`, retry-on-timeout handling, and reassignment when a drone becomes unavailable
-- Live GUI updates for drones, active fires, simulation time, and visible fault indicators
+- Live GUI updates for drones, active fires, simulation time, visible fault indicators, and each drone's current firefighting agent amount
 - Simulation speed control, automatic drone recall to base, and graceful shutdown when the run is complete
 - Multi-drone dispatching, rerouting, and workload balancing using completed workload counts and zone distance
+- End-of-simulation performance metrics for response time, completion time, and drone utilization
+- GUI event-log entries for per-event response time and completion time as incidents are serviced
 
 The Scheduler remains the central coordinator for fire assignment, drone telemetry, fault handling, simulation timing, and multi-drone workload balancing.
 
 ---
 
-## Iteration 4 Features
+## Iteration 5 Features
 
 ### Distributed UDP Subsystems
 - `SchedulerSubsystem.main()` runs the Scheduler process
 - `DroneSubsystem.main()` runs a Drone process
 - `FireIncidentSubsystem.main()` runs the Fire Incident process
 - All subsystem communication now uses `UdpTransport`, `TransportAddress`, and wire-safe `Message` payloads
-- Iteration 4 adds message-driven control and reliability handling using `ASSIGN_ACK`, `FAULT_INJECT`, `RETURN_TO_BASE`, `RELEASE_ASSIGNMENT`, `SHUTDOWN`, and `SPEED_CHANGE`
+- Iteration 5 includes message-driven control and reliability handling using `ASSIGN_ACK`, `FAULT_INJECT`, `RETURN_TO_BASE`, `RELEASE_ASSIGNMENT`, `SHUTDOWN`, and `SPEED_CHANGE`
 
 ### Scheduler Subsystem
 The Scheduler now:
@@ -91,11 +101,11 @@ Each drone now:
 - Can enter `WAITING_RETRY` when simulating packet loss on the first assignment acknowledgement
 - Accepts scheduler control messages including `ASSIGN`, `REROUTE`, `FAULT_INJECT`, `RETURN_TO_BASE`, `RELEASE_ASSIGNMENT`, `SHUTDOWN`, and `SPEED_CHANGE`
 - Sends `DRONE_STATUS` when starting, changing state, and moving between zones
-- Reports telemetry including state, position, target zone, current assignment, remaining required litres, and completed count
+- Reports telemetry including state, position, target zone, current assignment, remaining required litres, current agent amount, capacity, and completed count
 - Sends `DRONE_ARRIVED` upon reaching the assigned zone
 - Sends `COMPLETE` when the incident is resolved
 - Pauses or degrades travel under `CORRUPTED_MESSAGE` and `PACKET_LOSS`
-- Returns to base for refill or repair and may resume or release work depending on Scheduler decisions
+- Enforces agent capacity by returning to base for refill when needed, then resuming or releasing work depending on Scheduler decisions
 - Shuts down gracefully when instructed by the Scheduler or when a stuck-mid-flight failure makes it unavailable
 
 ### Fire Incident Subsystem
@@ -109,7 +119,7 @@ The Fire Incident Subsystem now:
 
 ### Fault Injection and Recovery
 
-Supported Iteration 4 fault types:
+Supported Iteration 5 fault types:
 - `DRONE_STUCK_MID_FLIGHT`
 - `NOZZLE_JAMMED`
 - `PACKET_LOSS`
@@ -123,14 +133,41 @@ Recovery behaviour:
 
 ### GUI and Simulation
 
-Iteration 4 also adds:
+Iteration 5 includes:
 - A scheduler-owned GUI that renders the current simulation
 - A simulation clock driven by scheduled event times
 - Active fire count and an event log panel
 - Live zone, fire, and drone rendering
 - Fault visualization for packet loss and corrupted messages
+- Drone status cards showing drone state and current firefighting agent amount
+- Incident severity visualization and fault state visualization in the map
+- Final metrics display for:
+  - average event response time
+  - maximum event response time
+  - average event completion time
+  - maximum event completion time
+  - drone utilization per drone
+- Event-log entries for per-event response and completion times
 - A speed slider that broadcasts `SPEED_CHANGE` to active drones
 - A scale slider for map rendering
+
+### Iteration 5 Performance Metrics
+
+The simulation now collects and displays overall performance metrics at the end of the run:
+
+- Average Event Response Time
+- Maximum Event Response Time
+- Average Event Completion Time
+- Maximum Event Completion Time
+- Drone Utilization per drone
+
+The GUI event log also shows per-event timing lines when a drone first reaches an incident and when that incident is completed.
+
+### Iteration 5 Summary
+
+- Provided a user interface showing drone locations, fire statuses, and visible faults
+- Collected and displayed overall performance metrics for the simulation
+- Finalized the GUI to show zones, incident severity, normal and faulty drones, drone status, and current firefighting agent amount
 
 ---
 
@@ -144,28 +181,31 @@ Iteration 4 also adds:
 
 ## Build and Run Instructions
 Precondition:
-in IntelliJ open Run ->  Edit Configurations
+in IntelliJ open Run -> Edit Configurations
 Select DroneSubsystem run configuration
 click 'Modify Options' dropdown
 Ensure 'Allow multiple instances' is selected
 save/apply
-    or else you will only be able to run a single drone
+or else you will only be able to run a single drone
 
 1. Open project in IntelliJ
 2. Mark src/ as Sources Root
-3. Ensure data/ contains:
+3. Mark test/ as Test Sources Root if you want to run JUnit tests from IntelliJ
+4. Ensure data/ contains:
    - Zone CSV
    - Event CSV
-4. Run:
+5. Start the simulation in this order:
    - SchedulerSubsystem.main()
    - DroneSubsystem.main() as many times as you want drones
-   - FireIncidentSubsyste.main()
-5. Observe:
+   - FireIncidentSubsystem.main()
+6. Observe:
    - Fire events read
    - Assignments sent
    - Drone state transitions
    - Completion messages
    - GUI updates
+   - Live drone agent amount in the drone status panel
+   - Final metrics and per-event timing lines in the GUI event log
 
 ---
 
@@ -198,6 +238,10 @@ project-root/
 |  |  |- Clock.java
 |  |  |- GUI.java
 |  |  |- RenderPanel.java
+|  |- metrics/
+|  |  |- SimulationMetricsSnapshot.java
+|  |  |- SimulationMetricsTracker.java
+|  |  |- EventLogger.java
 |  |- subsystems/
 |     |- SchedulerSubsystem.java
 |     |- FireIncidentSubsystem.java
@@ -234,6 +278,14 @@ Test Classes:
 - MessageCodecTest
 - UdpTransportTest
 
+Recommended Iteration 5 verification:
+- Run at least two drone processes and one scheduler process
+- Use `data/Sample_event_file.csv` and `data/Sample_zone_file.csv`
+- Confirm drones return to base when agent capacity is exhausted
+- Confirm GUI shows active fires, drone state, current agent amount, and visible faults
+- Confirm final metrics appear when the simulation ends
+- Confirm the GUI event log prints per-event response and completion timing lines
+
 ---
 
 ## Running Tests
@@ -246,8 +298,17 @@ Terminal output will display test pass/fail results for each class.
 
 ---
 
+## Work Products for Iteration 5
+
+- `README.txt` with setup, run, and testing instructions
+- Team responsibilities breakdown
+- UML diagrams including class, sequence, and state-machine diagrams
+- Detailed setup and test instructions, including sample input files
+- Java source files and IntelliJ project files
+
 ## Notes
 
-1. In-memory transport simulates message passing.
-2. State Pattern is used for both Scheduler and Drone.
-4. GUI reflects real-time drone state and active incident count.
+1. UDP transport is used for subsystem-to-subsystem communication in the running simulation.
+2. State Pattern is used for the Drone subsystem and scheduler control flow.
+3. The GUI reflects real-time drone state, current agent amount, active incidents, and visible fault markers.
+4. Performance metrics are computed from scheduler-observed simulation time.
