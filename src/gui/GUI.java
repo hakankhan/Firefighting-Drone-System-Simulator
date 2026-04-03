@@ -17,6 +17,12 @@ import java.util.Objects;
 
 public class GUI {
     private static final DecimalFormat LITRES_FORMAT = new DecimalFormat("0.0");
+    private static final int FRAME_WIDTH = 1200;
+    private static final int FRAME_HEIGHT = 1000;
+    private static final int OUTER_MARGIN = 5;
+    private static final int PANEL_GAP = 5;
+    private static final int CONTROL_PANEL_WIDTH = 220;
+    private static final int FRAME_BOTTOM_PADDING = 12;
     private int scale;
     private int speed;
     private Clock clock;
@@ -26,6 +32,8 @@ public class GUI {
 
     private class ControlPanel extends JPanel {
         private static final int CONTENT_WIDTH = 200;
+        private static final int EVENT_LOG_HEIGHT = 410;
+        private static final int BOTTOM_PADDING = 12;
         JSlider speedSlider, scaleSlider;
         JLabel speedSliderLabel, scaleSliderLabel, activeIncidentsLabel, completionLabel;
         JTextArea log;
@@ -37,7 +45,6 @@ public class GUI {
         final Map<String, DroneStatusRow> droneRows = new HashMap<>();
 
         ControlPanel() {
-            this.setBounds(960, 5, 220, 950);
             this.setBorder(BorderFactory.createLineBorder(Color.BLACK, 2));
             this.setLayout(new BoxLayout(this, BoxLayout.Y_AXIS));
             this.setBackground(Color.WHITE);
@@ -53,7 +60,7 @@ public class GUI {
             log.setLineWrap(true);
             log.setWrapStyleWord(true);
             logScroll = new JScrollPane(log);
-            configureComponent(logScroll, 360);
+            configureComponent(logScroll, EVENT_LOG_HEIGHT);
 
             droneStatusList = new JPanel();
             droneStatusList.setLayout(new BoxLayout(droneStatusList, BoxLayout.Y_AXIS));
@@ -90,6 +97,7 @@ public class GUI {
             add(Box.createVerticalStrut(8));
             add(sectionLabel("Event Log"));
             add(logScroll);
+            add(Box.createVerticalStrut(BOTTOM_PADDING));
             rebuildDroneStatusList();
 
             scaleSlider.addChangeListener(e -> {
@@ -155,6 +163,18 @@ public class GUI {
             droneStatusList.revalidate();
             droneStatusList.repaint();
         }
+    }
+
+    private void layoutFrameComponents(JFrame frame) {
+        Container contentPane = frame.getContentPane();
+        int contentWidth = contentPane.getWidth();
+        int contentHeight = contentPane.getHeight();
+        int availableHeight = contentHeight - (OUTER_MARGIN * 2) - FRAME_BOTTOM_PADDING;
+        int controlX = contentWidth - OUTER_MARGIN - CONTROL_PANEL_WIDTH;
+        int rendererWidth = controlX - PANEL_GAP - OUTER_MARGIN;
+
+        renderer.setBounds(OUTER_MARGIN, OUTER_MARGIN, rendererWidth, availableHeight);
+        control.setBounds(controlX, OUTER_MARGIN, CONTROL_PANEL_WIDTH, availableHeight);
     }
 
     private static class DroneStatusRow extends JPanel {
@@ -243,24 +263,21 @@ public class GUI {
             // the main frame
             JFrame frame = new JFrame("Firefighting Drones");
             frame.setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
-            frame.setSize(1200, 1000);
-            frame.setVisible(true);
+            frame.setSize(FRAME_WIDTH, FRAME_HEIGHT);
             frame.setResizable(false);
             // make it so that components are fixed in size and location
             frame.setLayout(null);
 
 
             // contains the visual elements of the simulation
-            renderer.setBounds(5, 5, 950, 950);
-
             renderer.setBorder(BorderFactory.createLineBorder(Color.BLACK, 2));
             renderer.setPreferredSize(new Dimension(100, 100));
             frame.add(renderer);
 
             frame.add(control);
 
-
             frame.setVisible(true);
+            layoutFrameComponents(frame);
             Timer uiRefreshTimer = new Timer(100, e -> {
                 renderer.repaint();
             });
