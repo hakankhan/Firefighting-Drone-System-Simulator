@@ -14,7 +14,7 @@ import java.util.List;
 import java.util.Map;
 
 public class RenderPanel extends JPanel {
-    private static final Color PACKET_LOSS_COLOR = new Color(245, 166, 35);
+    private static final Color PACKET_LOSS_COLOR = new Color(0, 255, 255);
     private static final Color CORRUPTED_MESSAGE_RING = new Color(214, 69, 65);
 
     private static final Color DEFAULT_DRONE_COLOR = Color.RED;
