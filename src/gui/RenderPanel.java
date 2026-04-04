@@ -21,6 +21,8 @@ public class RenderPanel extends JPanel {
     private static final Color DROPPING_AGENT_COLOR = Color.BLUE;
     private static final Color STUCK_COLOR = Color.DARK_GRAY;
     private static final Color NOZZLE_JAMMED_COLOR = Color.MAGENTA;
+    private static final Color EN_ROUTE_COLOR = new Color(9, 121, 105);
+    private static final Color RETURNING_TO_BASE_COLOR = new Color(0xca9135);
     private int scale;
     private List<Zone> zones;
 
@@ -235,7 +237,7 @@ public class RenderPanel extends JPanel {
         if (liveFault == FaultType.PACKET_LOSS) {
             return PACKET_LOSS_COLOR;
         }
-        switch (state){
+        switch (state) {
             case WAITING_RETRY -> {
                 return PACKET_LOSS_COLOR;
             }
@@ -247,6 +249,12 @@ public class RenderPanel extends JPanel {
             }
             case NOZZLE_JAMMED -> {
                 return NOZZLE_JAMMED_COLOR;
+            }
+            case EN_ROUTE -> {
+                return EN_ROUTE_COLOR;
+            }
+            case RETURNING_TO_BASE -> {
+                return RETURNING_TO_BASE_COLOR;
             }
             default -> {
                 return DEFAULT_DRONE_COLOR;

@@ -571,7 +571,7 @@ public class DroneSubsystem implements Runnable {
                     pendingFaultEvent = null;
                     System.out.println("[DRONE " + droneId + "] NOZZLE_JAMMED detected. Returning to base for repair.");
                     nozzleJamHandled = true;
-                    remainingActionSeconds = 2.0;
+                    remainingActionSeconds = 4.0;
                     return new NozzleStuckState();
                 }
             }

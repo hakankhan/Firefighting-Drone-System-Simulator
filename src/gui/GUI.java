@@ -23,7 +23,6 @@ public class GUI {
     private static final int PANEL_GAP = 5;
     private static final int CONTROL_PANEL_WIDTH = 220;
     private static final int FRAME_BOTTOM_PADDING = 12;
-    private int scale;
     private int speed;
     private Clock clock;
     private RenderPanel renderer;
@@ -53,8 +52,8 @@ public class GUI {
 
             speedSlider = new JSlider(0, 50, speed);
             speedSliderLabel = new JLabel("Speed: " + speed);
-            scaleSlider = new JSlider(1, 100, scale);
-            scaleSliderLabel = new JLabel("Scale: " + scale);
+            scaleSlider = new JSlider(1, 100, 50);
+            scaleSliderLabel = new JLabel("Scale: " + 50);
 
             log = new JTextArea();
             log.setBorder(BorderFactory.createEmptyBorder(0, 5, 0, 5));
@@ -116,10 +115,7 @@ public class GUI {
 
             scaleSlider.addChangeListener(e -> {
                 if (!scaleSlider.getValueIsAdjusting()) {
-                    scale = scaleSlider.getValue();
-                    scaleSliderLabel.setText("Scale: " + scale);
-                    renderer.setScale(scale);
-                    renderer.repaint();
+                    setScale(scaleSlider.getValue());
                 }
             });
 
@@ -134,6 +130,12 @@ public class GUI {
                     }
                 }
             });
+        }
+
+        private void setScale(int scale) {
+            scaleSliderLabel.setText("Scale: " + scale);
+            renderer.setScale(scale);
+            renderer.repaint();
         }
 
         private JLabel sectionLabel(String text) {
@@ -274,9 +276,8 @@ public class GUI {
 
     // create a GUI instance to get a gui
     public GUI() {
-        scale = 50;
         speed = 1;
-        renderer = new RenderPanel(scale);
+        renderer = new RenderPanel(50);
         control = new ControlPanel();
 
         SwingUtilities.invokeLater(() -> {
@@ -346,7 +347,16 @@ public class GUI {
 
 
     public void setZones(List<Zone> zones) {
-        SwingUtilities.invokeLater(() -> renderer.setZones(zones));
+        SwingUtilities.invokeLater(() -> {
+            int max_x = 0, max_y = 0;
+            for (Zone z : zones) {
+                Point[] bb = z.getBoundingBox();
+                max_x = Math.max(max_x, bb[1].x);
+                max_y = Math.max(max_y, bb[1].y);
+            }
+            control.setScale((int) (Math.min((double) FRAME_WIDTH / max_x, (double) FRAME_HEIGHT / max_y) * 92));
+            renderer.setZones(zones);
+        });
     }
 
     public void addActiveFire(FireEvent fire) {
