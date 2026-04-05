@@ -6,8 +6,7 @@ SYSC-3303:G1
 ## Students
 
 - Aarjav Mitkari – 101268372  
-  Worked on: Implemented Packet_loss and Corrupted_Msg (adding new states and connecting their flow), Worked on State machine diagrams,
-  fixed bugs concerning stuck drone and its termination during simulation, added functionality for Standby (Idle) Drone Takeover.
+  Worked on: Implemented performance metrics for event response time and event completion time, fixed bug pertaining to simulation at 50x.
 
 - Fareed El Bokl – 101256495  
   Worked on: Add gui visual displaying current drone status and amount of carried firefighting agent. Update tests.
