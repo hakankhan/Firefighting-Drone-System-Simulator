@@ -10,8 +10,7 @@ SYSC-3303:G1
   fixed bugs concerning stuck drone and its termination during simulation, added functionality for Standby (Idle) Drone Takeover.
 
 - Fareed El Bokl – 101256495  
-  Worked on: Fix bugs concerning drone travel speed, and drones not returning to base after program completion, updated/added tests, added initial Fault infrastructure
-  (updating input file and its parsing, adding enum), and updated gui to live reflect packet loss and corrupted message faults
+  Worked on: Add gui visual displaying current drone status and amount of carried firefighting agent. Update tests.
 
 - Hakan Khan – 101237616  
   Worked on: GUI components, GUI updates for drone state + active incidents, Sequence Diagrams, faults: nozzle jammed, drone stuck
