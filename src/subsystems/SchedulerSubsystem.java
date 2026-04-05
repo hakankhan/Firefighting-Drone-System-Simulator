@@ -50,11 +50,34 @@ public class SchedulerSubsystem implements Runnable {
         ACTIVE_MISSION
     }
 
+    private static final class FireRecord {
+        private final String fireId;
+        private final FireEvent originalEvent;
+        private double remainingLitres;
+        private String ownerDroneId;
+        private boolean activeInGui;
+        private boolean completed;
+
+        private FireRecord(FireEvent event) {
+            this.fireId = event.id;
+            this.originalEvent = event;
+            this.remainingLitres = event.requiredLitres;
+        }
+
+        private FireEvent snapshot() {
+            return originalEvent.withRequiredLitres(remainingLitres);
+        }
+
+        private boolean isFire() {
+            return affectsFireState(originalEvent);
+        }
+    }
+
     private static final class DroneRecord {
         private final String droneId;
         private TransportAddress address;
         private DroneStatusReport statusReport;
-        private FireEvent assignedEvent;
+        private String assignedFireId;
         private int completedCount;
         private boolean reroutePending;
         private boolean unreachable;
@@ -66,7 +89,7 @@ public class SchedulerSubsystem implements Runnable {
         private boolean isIdle() {
             return statusReport != null
                     && statusReport.state == DroneOperationState.IDLE
-                    && assignedEvent == null
+                    && assignedFireId == null
                     && address != null
                     && !unreachable;
         }
@@ -74,7 +97,7 @@ public class SchedulerSubsystem implements Runnable {
         private boolean isEnRoute() {
             return statusReport != null
                     && statusReport.state == DroneOperationState.EN_ROUTE
-                    && assignedEvent != null
+                    && assignedFireId != null
                     && address != null
                     && !reroutePending
                     && !unreachable;
@@ -88,7 +111,7 @@ public class SchedulerSubsystem implements Runnable {
             if (statusReport != null) {
                 return statusReport.targetZoneId;
             }
-            return assignedEvent == null ? currentZoneId() : assignedEvent.zoneId;
+            return currentZoneId();
         }
 
         private int completedCount() {
@@ -98,17 +121,17 @@ public class SchedulerSubsystem implements Runnable {
 
     private static final class PendingAssignment {
         private final String fireId;
-        private final FireEvent fireEvent;
         private final String droneId;
         private final TransportAddress droneAddress;
+        private final String previousOwnerDroneId;
         private long sentTimestamp;
         private int retryCount;
 
-        private PendingAssignment(FireEvent fireEvent, DroneRecord droneRecord, long sentTimestamp) {
-            this.fireId = fireEvent.id;
-            this.fireEvent = fireEvent;
+        private PendingAssignment(String fireId, DroneRecord droneRecord, String previousOwnerDroneId, long sentTimestamp) {
+            this.fireId = fireId;
             this.droneId = droneRecord.droneId;
             this.droneAddress = droneRecord.address;
+            this.previousOwnerDroneId = previousOwnerDroneId;
             this.sentTimestamp = sentTimestamp;
             this.retryCount = 0;
         }
@@ -125,10 +148,11 @@ public class SchedulerSubsystem implements Runnable {
     }
 
     private final Transport t;
-    private final LinkedBlockingDeque<FireEvent> queue = new LinkedBlockingDeque<>();
+    private final LinkedBlockingDeque<String> queue = new LinkedBlockingDeque<>();
     private final PriorityQueue<TimedFireEvent> futureEvents =
             new PriorityQueue<>(Comparator.comparing(timed -> timed.timestamp));
     private final Map<String, DroneRecord> drones = new HashMap<>();
+    private final Map<String, FireRecord> fireRecords = new HashMap<>();
     private final BlockingQueue<ReceivedMessage> inboundMessages = new LinkedBlockingQueue<>();
     private final ZoneCsvReader reader;
     private final File zoneInput;
@@ -200,16 +224,81 @@ public class SchedulerSubsystem implements Runnable {
     }
 
     public synchronized int getActiveIncidentCount() {
-        int activeAssignments = 0;
-        for (DroneRecord record : drones.values()) {
-            if (record.assignedEvent != null) {
-                activeAssignments++;
+        int activeFireCount = 0;
+        for (FireRecord fireRecord : fireRecords.values()) {
+            if (fireRecord.isFire() && !fireRecord.completed) {
+                activeFireCount++;
             }
         }
-        if (pendingAssignment != null) {
-            activeAssignments++;
+        return activeFireCount;
+    }
+
+    private FireRecord fireRecord(String fireId) {
+        return fireId == null ? null : fireRecords.get(fireId);
+    }
+
+    private FireRecord assignedFireRecord(DroneRecord record) {
+        return record == null ? null : fireRecord(record.assignedFireId);
+    }
+
+    private void clearDroneAssignment(DroneRecord record) {
+        if (record == null) {
+            return;
         }
-        return futureEvents.size() + queue.size() + activeAssignments;
+        record.assignedFireId = null;
+        record.reroutePending = false;
+    }
+
+    private void enqueueFireFront(String fireId) {
+        FireRecord fireRecord = fireRecord(fireId);
+        if (fireRecord == null || fireRecord.completed || queue.contains(fireId)) {
+            return;
+        }
+        queue.addFirst(fireId);
+    }
+
+    private void enqueueFireBack(String fireId) {
+        FireRecord fireRecord = fireRecord(fireId);
+        if (fireRecord == null || fireRecord.completed || queue.contains(fireId)) {
+            return;
+        }
+        queue.addLast(fireId);
+    }
+
+    private void completeFireRecord(String fireId, String sourceDroneId, boolean forwardToFireSubsystem) throws IOException {
+        FireRecord fireRecord = fireRecord(fireId);
+        if (fireRecord == null || fireRecord.completed) {
+            return;
+        }
+
+        Message completionMessage = new Message(MessageType.COMPLETE, fireId, sourceDroneId, fireRecord.snapshot());
+        Double priorCompletionSeconds = metricsTracker.completionSecondsFor(fireId);
+        metricsTracker.recordCompletion(fireId, currentSimulationTime);
+        maybeLogEventCompletionMetric(completionMessage, priorCompletionSeconds);
+
+        fireRecord.completed = true;
+        fireRecord.ownerDroneId = null;
+        fireRecord.remainingLitres = 0.0;
+        queue.removeIf(fireId::equals);
+
+        for (DroneRecord droneRecord : drones.values()) {
+            if (fireId.equals(droneRecord.assignedFireId)) {
+                clearDroneAssignment(droneRecord);
+            }
+        }
+
+        if (gui != null && fireRecord.activeInGui) {
+            gui.removeActiveFire(fireRecord.snapshot());
+            fireRecord.activeInGui = false;
+        }
+
+        if (forwardToFireSubsystem) {
+            if (fireAddress == null) {
+                System.out.println("[SCHEDULER] COMPLETE " + fireId + " received but fire address is unknown.");
+            } else {
+                t.send(fireAddress, new Message(MessageType.COMPLETE, fireId, "SCHEDULER", fireRecord.snapshot()));
+            }
+        }
     }
 
     private synchronized void handleMessage(ReceivedMessage received) throws IOException {
@@ -237,6 +326,9 @@ public class SchedulerSubsystem implements Runnable {
 
         LocalTime timestamp = parseEventTime(event);
         futureEvents.add(new TimedFireEvent(event, timestamp));
+        if (affectsFireState(event)) {
+            fireRecords.put(event.id, new FireRecord(event));
+        }
         if (currentSimulationTime == null || timestamp.isBefore(currentSimulationTime)) {
             currentSimulationTime = timestamp;
             lastSimulationTickNanos = System.nanoTime();
@@ -261,6 +353,7 @@ public class SchedulerSubsystem implements Runnable {
 
         String droneId = message.senderId != null ? message.senderId : report.droneId;
         DroneRecord record = drones.computeIfAbsent(droneId, DroneRecord::new);
+        int priorCompletedCount = record.completedCount();
         record.address = received.sender;
         record.statusReport = report;
         record.completedCount = Math.max(record.completedCount, report.completedCount);
@@ -268,15 +361,15 @@ public class SchedulerSubsystem implements Runnable {
             record.unreachable = false;
         }
 
-        if (report.currentAssignmentId == null && report.state == DroneOperationState.IDLE) {
-            record.assignedEvent = null;
-            record.reroutePending = false;
-        } else if (record.assignedEvent != null
+        FireRecord assignedFire = assignedFireRecord(record);
+        if (assignedFire != null
                 && report.currentAssignmentId != null
-                && record.assignedEvent.id.equals(report.currentAssignmentId)) {
-            record.assignedEvent = record.assignedEvent.withRequiredLitres(report.currentAssignmentRequiredLitres);
+                && assignedFire.fireId.equals(report.currentAssignmentId)) {
+            assignedFire.remainingLitres = Math.max(0.0, report.currentAssignmentRequiredLitres);
             record.reroutePending = false;
         }
+
+        maybeInferCompletionFromStatus(record, priorCompletedCount, report);
 
         if (report.state == DroneOperationState.STUCK) {
             handleStuckDrone(record);
@@ -308,26 +401,13 @@ public class SchedulerSubsystem implements Runnable {
 
     private void onComplete(ReceivedMessage received) throws IOException {
         Message message = received.message;
-        Double priorCompletionSeconds = metricsTracker.completionSecondsFor(message.correlationId);
-        metricsTracker.recordCompletion(message.correlationId, currentSimulationTime);
-        maybeLogEventCompletionMetric(message, priorCompletionSeconds);
-        DroneRecord record = drones.get(message.senderId);
-        if (record != null) {
-            record.assignedEvent = null;
-            record.completedCount++;
-            record.reroutePending = false;
+        FireRecord fireRecord = fireRecord(message.correlationId);
+        if (fireRecord != null && fireRecord.isFire() && fireRecord.completed) {
+            System.out.println("[SCHEDULER] Ignored duplicate/already-accounted COMPLETE "
+                    + message.correlationId + " from " + message.senderId);
+            return;
         }
-
-        if (gui != null && affectsFireState(message.fireEvent)) {
-            gui.removeActiveFire(message.fireEvent);
-        }
-
-        if (fireAddress == null) {
-            System.out.println("[SCHEDULER] COMPLETE " + message.correlationId
-                    + " received but fire address is unknown.");
-        } else {
-            t.send(fireAddress, new Message(MessageType.COMPLETE, message.correlationId, "SCHEDULER", message.fireEvent));
-        }
+        completeFireRecord(message.correlationId, message.senderId, affectsFireState(message.fireEvent));
 
         System.out.println("[SCHEDULER] COMPLETE " + message.correlationId + " from " + message.senderId);
         refreshState();
@@ -339,6 +419,21 @@ public class SchedulerSubsystem implements Runnable {
         if (shouldShutdownSimulation()) {
             shutdownDronesAndStop();
         }
+    }
+
+    private void maybeInferCompletionFromStatus(DroneRecord record, int priorCompletedCount,
+                                                DroneStatusReport report) throws IOException {
+        FireRecord assignedFire = assignedFireRecord(record);
+        if (record == null || report == null || assignedFire == null || !assignedFire.isFire()) {
+            return;
+        }
+
+        if (report.currentAssignmentId != null || report.completedCount <= priorCompletedCount) {
+            return;
+        }
+
+        completeFireRecord(assignedFire.fireId, record.droneId, true);
+        System.out.println("[SCHEDULER] Inferred COMPLETE " + assignedFire.fireId + " from status for " + record.droneId);
     }
 
     private void onDroneArrived(ReceivedMessage received) {
@@ -370,9 +465,32 @@ public class SchedulerSubsystem implements Runnable {
             return;
         }
 
-        record.assignedEvent = pendingAssignment.fireEvent;
+        FireRecord fireRecord = fireRecord(pendingAssignment.fireId);
+        if (fireRecord == null || fireRecord.completed) {
+            pendingAssignment = null;
+            refreshState();
+            dispatchQueuedWork();
+            return;
+        }
+
+        record.assignedFireId = pendingAssignment.fireId;
         record.reroutePending = false;
-        clearLiveFaultMarker(pendingAssignment.droneId, pendingAssignment.fireEvent);
+        fireRecord.ownerDroneId = pendingAssignment.droneId;
+        clearLiveFaultMarker(pendingAssignment.droneId, fireRecord.snapshot());
+        if (pendingAssignment.previousOwnerDroneId != null) {
+            DroneRecord previousOwner = drones.get(pendingAssignment.previousOwnerDroneId);
+            if (previousOwner != null && pendingAssignment.fireId.equals(previousOwner.assignedFireId)) {
+                clearDroneAssignment(previousOwner);
+                if (previousOwner.address != null) {
+                    t.send(previousOwner.address, new Message(
+                            MessageType.RELEASE_ASSIGNMENT,
+                            pendingAssignment.fireId,
+                            "SCHEDULER",
+                            fireRecord.snapshot()
+                    ));
+                }
+            }
+        }
         logEvent("ACK_RECEIVED", pendingAssignment.fireId, pendingAssignment.droneId,
                 "retryCount=" + pendingAssignment.retryCount);
         pendingAssignment = null;
@@ -380,17 +498,22 @@ public class SchedulerSubsystem implements Runnable {
         dispatchQueuedWork();
     }
 
-    private boolean tryDispatchToIdleDrone(FireEvent event) throws IOException {
+    private boolean tryDispatchToIdleDrone(String fireId) throws IOException {
         if (pendingAssignment != null) {
             return false;
         }
 
-        DroneRecord candidate = chooseBestIdleDrone(event);
+        FireRecord fireRecord = fireRecord(fireId);
+        if (fireRecord == null || fireRecord.completed) {
+            return false;
+        }
+
+        DroneRecord candidate = chooseBestIdleDrone(fireRecord);
         if (candidate == null) {
             return false;
         }
 
-        sendAssign(candidate, event);
+        sendAssign(candidate, fireRecord, null);
         return true;
     }
 
@@ -401,44 +524,28 @@ public class SchedulerSubsystem implements Runnable {
         }
 
         while (!queue.isEmpty()) {
-            FireEvent next = queue.peekFirst();
-            DroneRecord candidate = chooseBestIdleDrone(next);
+            String nextFireId = queue.peekFirst();
+            FireRecord fireRecord = fireRecord(nextFireId);
+            if (fireRecord == null || fireRecord.completed) {
+                queue.removeFirst();
+                continue;
+            }
+
+            DroneRecord candidate = chooseBestIdleDrone(fireRecord);
             if (candidate == null) {
                 refreshState();
                 return;
             }
 
             queue.removeFirst();
-            sendAssign(candidate, next);
+            sendAssign(candidate, fireRecord, null);
             return;
         }
         refreshState();
     }
 
-    private boolean hasRemainingIncidentWork() {
-        if (!futureEvents.isEmpty()) {
-            return true;
-        }
-        if (!queue.isEmpty()) {
-            return true;
-        }
-        if (pendingAssignment != null) {
-            return true;
-        }
-        return drones.values().stream().anyMatch(record -> record.assignedEvent != null);
-    }
-
     private boolean hasRemainingFireResponseWork() {
-        if (futureEvents.stream().anyMatch(timed -> affectsFireState(timed.fireEvent))) {
-            return true;
-        }
-        if (queue.stream().anyMatch(SchedulerSubsystem::affectsFireState)) {
-            return true;
-        }
-        if (pendingAssignment != null && affectsFireState(pendingAssignment.fireEvent)) {
-            return true;
-        }
-        return drones.values().stream().anyMatch(record -> affectsFireState(record.assignedEvent));
+        return fireRecords.values().stream().anyMatch(fireRecord -> fireRecord.isFire() && !fireRecord.completed);
     }
 
     private void recallAllDronesToBase() throws IOException {
@@ -479,47 +586,59 @@ public class SchedulerSubsystem implements Runnable {
                 + " at " + record.address);
     }
 
-    private void sendAssign(DroneRecord record, FireEvent event) throws IOException {
-        sendAssignment(record, event, MessageType.ASSIGN);
-        showLiveFaultMarker(record.droneId, event);
-        pendingAssignment = new PendingAssignment(event, record, System.currentTimeMillis());
+    private void sendAssign(DroneRecord record, FireRecord fireRecord, String previousOwnerDroneId) throws IOException {
+        FireEvent assignmentEvent = fireRecord.snapshot();
+        sendAssignment(record, assignmentEvent, MessageType.ASSIGN);
+        showLiveFaultMarker(record.droneId, assignmentEvent);
+        pendingAssignment = new PendingAssignment(fireRecord.fireId, record, previousOwnerDroneId, System.currentTimeMillis());
         state = SchedulerState.WAITING_FOR_ACK;
-        logEvent("ASSIGN_SENT", event.id, record.droneId, "retryCount=0");
+        logEvent("ASSIGN_SENT", fireRecord.fireId, record.droneId, "retryCount=0");
     }
 
-    private DroneRecord chooseBestIdleDrone(FireEvent event) {
+    private DroneRecord chooseBestIdleDrone(FireRecord fireRecord) {
         return drones.values().stream()
                 .filter(DroneRecord::isIdle)
                 .min(Comparator.<DroneRecord>comparingInt(DroneRecord::completedCount)
-                        .thenComparingInt(record -> zoneDistance(record.currentZoneId(), event.zoneId))
+                        .thenComparingInt(record -> zoneDistance(record.currentZoneId(), fireRecord.originalEvent.zoneId))
                         .thenComparing(record -> record.droneId))
                 .orElse(null);
     }
 
-    private boolean tryRerouteFor(FireEvent event) throws IOException {
+    private boolean tryRerouteFor(String fireId) throws IOException {
+        FireRecord fireRecord = fireRecord(fireId);
+        if (fireRecord == null || fireRecord.completed) {
+            return false;
+        }
+
         DroneRecord candidate = drones.values().stream()
                 .filter(DroneRecord::isEnRoute)
-                .filter(record -> record.assignedEvent != null)
-                .filter(record -> record.assignedEvent.severity == event.severity)
-                .filter(record -> passesThrough(record.currentZoneId(), record.targetZoneId(), event.zoneId))
-                .min(Comparator.<DroneRecord>comparingInt(record -> zoneDistance(record.currentZoneId(), event.zoneId))
-                        .thenComparing(record -> record.droneId))
+                .map(record -> Map.entry(record, assignedFireRecord(record)))
+                .filter(entry -> entry.getValue() != null)
+                .filter(entry -> entry.getValue().originalEvent.severity == fireRecord.originalEvent.severity)
+                .filter(entry -> passesThrough(entry.getKey().currentZoneId(), entry.getKey().targetZoneId(),
+                        fireRecord.originalEvent.zoneId))
+                .min(Comparator.<Map.Entry<DroneRecord, FireRecord>>comparingInt(entry ->
+                                zoneDistance(entry.getKey().currentZoneId(), fireRecord.originalEvent.zoneId))
+                        .thenComparing(entry -> entry.getKey().droneId))
+                .map(Map.Entry::getKey)
                 .orElse(null);
 
         if (candidate == null) {
             return false;
         }
 
-        FireEvent displaced = candidate.assignedEvent;
-        if (displaced != null && !displaced.id.equals(event.id)) {
-            queue.addFirst(displaced);
+        FireRecord displaced = assignedFireRecord(candidate);
+        if (displaced != null && !displaced.fireId.equals(fireId)) {
+            displaced.ownerDroneId = null;
+            enqueueFireFront(displaced.fireId);
         }
 
-        candidate.assignedEvent = event;
+        candidate.assignedFireId = fireId;
         candidate.reroutePending = true;
-        sendAssignment(candidate, event, MessageType.REROUTE);
+        fireRecord.ownerDroneId = candidate.droneId;
+        sendAssignment(candidate, fireRecord.snapshot(), MessageType.REROUTE);
         System.out.println("[SCHEDULER] Rerouted " + candidate.droneId + " from "
-                + (displaced == null ? "none" : displaced.id) + " to " + event.id);
+                + (displaced == null ? "none" : displaced.fireId) + " to " + fireId);
         refreshState();
         return true;
     }
@@ -634,11 +753,16 @@ public class SchedulerSubsystem implements Runnable {
                 injectOperationalFault(event);
                 continue;
             }
-            if (!tryRerouteFor(event) && !tryDispatchToIdleDrone(event)) {
-                queue.addLast(event);
+            FireRecord fireRecord = fireRecord(event.id);
+            if (fireRecord == null || fireRecord.completed) {
+                continue;
             }
-            if (gui != null && affectsFireState(event)) {
-                gui.addActiveFire(event);
+            if (gui != null && fireRecord.isFire() && !fireRecord.activeInGui) {
+                gui.addActiveFire(fireRecord.snapshot());
+                fireRecord.activeInGui = true;
+            }
+            if (!tryRerouteFor(event.id) && !tryDispatchToIdleDrone(event.id)) {
+                enqueueFireBack(event.id);
             }
         }
 
@@ -672,9 +796,16 @@ public class SchedulerSubsystem implements Runnable {
                 System.out.println("[SCHEDULER] Cannot retry ASSIGN to " + pendingAssignment.droneId + ": address unknown.");
                 return;
             }
-            showLiveFaultMarker(pendingAssignment.droneId, pendingAssignment.fireEvent);
+            FireRecord pendingFire = fireRecord(pendingAssignment.fireId);
+            if (pendingFire == null || pendingFire.completed) {
+                pendingAssignment = null;
+                refreshState();
+                return;
+            }
+            FireEvent assignmentEvent = pendingFire.snapshot();
+            showLiveFaultMarker(pendingAssignment.droneId, assignmentEvent);
             t.send(pendingAssignment.droneAddress,
-                    new Message(MessageType.ASSIGN, pendingAssignment.fireId, "SCHEDULER", pendingAssignment.fireEvent));
+                    new Message(MessageType.ASSIGN, pendingAssignment.fireId, "SCHEDULER", assignmentEvent));
             System.out.println("[SCHEDULER] Sent ASSIGN for " + pendingAssignment.fireId + " to "
                     + pendingAssignment.droneId + " at " + pendingAssignment.droneAddress);
             logEvent("ASSIGN_RETRY_SENT", pendingAssignment.fireId, pendingAssignment.droneId,
@@ -682,13 +813,18 @@ public class SchedulerSubsystem implements Runnable {
             return;
         }
 
-        record.assignedEvent = null;
-        record.reroutePending = false;
+        clearDroneAssignment(record);
         record.unreachable = true;
-        clearLiveFaultMarker(pendingAssignment.droneId, pendingAssignment.fireEvent);
+        FireRecord pendingFire = fireRecord(pendingAssignment.fireId);
+        if (pendingFire != null) {
+            pendingFire.ownerDroneId = pendingAssignment.previousOwnerDroneId;
+            clearLiveFaultMarker(pendingAssignment.droneId, pendingFire.snapshot());
+        }
         logEvent("DRONE_MARKED_UNREACHABLE", pendingAssignment.fireId, pendingAssignment.droneId,
                 "retryCount=" + pendingAssignment.retryCount);
-        queue.addFirst(pendingAssignment.fireEvent);
+        if (pendingAssignment.previousOwnerDroneId == null) {
+            enqueueFireFront(pendingAssignment.fireId);
+        }
         pendingAssignment = null;
         refreshState();
         dispatchQueuedWork();
@@ -700,7 +836,7 @@ public class SchedulerSubsystem implements Runnable {
             return;
         }
 
-        boolean hasActiveMission = drones.values().stream().anyMatch(record -> record.assignedEvent != null);
+        boolean hasActiveMission = drones.values().stream().anyMatch(record -> record.assignedFireId != null);
         state = hasActiveMission ? SchedulerState.ACTIVE_MISSION : SchedulerState.READY;
     }
 
@@ -753,26 +889,28 @@ public class SchedulerSubsystem implements Runnable {
     }
 
     private void handleStuckDrone(DroneRecord record) {
-        if (record == null || record.assignedEvent == null || record.unreachable) {
+        FireRecord assignedFire = assignedFireRecord(record);
+        if (record == null || assignedFire == null || record.unreachable) {
             return;
         }
 
         record.unreachable = true;
         record.reroutePending = false;
-        FireEvent stuckEvent = record.assignedEvent;
-        record.assignedEvent = null;
-        if (affectsFireState(stuckEvent)) {
-            queue.addFirst(stuckEvent.withFault(FaultType.NONE));
+        String stuckFireId = assignedFire.fireId;
+        clearDroneAssignment(record);
+        assignedFire.ownerDroneId = null;
+        if (assignedFire.isFire()) {
+            enqueueFireFront(stuckFireId);
         }
-        logEvent("DRONE_STUCK_REASSIGN", stuckEvent.id, record.droneId, "zone=" + stuckEvent.zoneId);
+        logEvent("DRONE_STUCK_REASSIGN", stuckFireId, record.droneId, "zone=" + assignedFire.originalEvent.zoneId);
     }
 
     private void handleNozzleJammedDrone(DroneRecord record) throws IOException {
-        if (record == null || record.assignedEvent == null) {
+        FireRecord jammedFire = assignedFireRecord(record);
+        if (record == null || jammedFire == null) {
             return;
         }
 
-        FireEvent jammedEvent = record.assignedEvent;
         DroneRecord idleBaseDrone = drones.values().stream()
                 .filter(other -> other != record)
                 .filter(DroneRecord::isIdle)
@@ -781,33 +919,34 @@ public class SchedulerSubsystem implements Runnable {
                         .thenComparing(other -> other.droneId))
                 .orElse(null);
         if (idleBaseDrone == null) {
-            logEvent("NOZZLE_JAM_REPAIR_RESUME", jammedEvent.id, record.droneId, "zone=" + jammedEvent.zoneId);
+            logEvent("NOZZLE_JAM_REPAIR_RESUME", jammedFire.fireId, record.droneId,
+                    "zone=" + jammedFire.originalEvent.zoneId);
             return;
         }
 
-        record.assignedEvent = null;
-        record.reroutePending = false;
-        if (record.address != null) {
-            t.send(record.address,
-                    new Message(MessageType.RELEASE_ASSIGNMENT, jammedEvent.id, "SCHEDULER", jammedEvent));
-        }
-        sendAssign(idleBaseDrone, jammedEvent.withFault(FaultType.NONE));
-        logEvent("NOZZLE_JAM_REASSIGN", jammedEvent.id, idleBaseDrone.droneId, "from=" + record.droneId);
+        sendAssign(idleBaseDrone, jammedFire, record.droneId);
+        logEvent("NOZZLE_JAM_REASSIGN", jammedFire.fireId, idleBaseDrone.droneId, "from=" + record.droneId);
     }
 
     private void handOffPartialFireIfPossible(DroneRecord record) throws IOException {
-        if (record == null || record.assignedEvent == null || !affectsFireState(record.assignedEvent)) {
+        FireRecord handoffFire = assignedFireRecord(record);
+        if (record == null || handoffFire == null || !handoffFire.isFire()) {
             return;
         }
 
-        if (pendingAssignment != null && pendingAssignment.fireId.equals(record.assignedEvent.id)) {
+        if (record.statusReport == null
+                || record.statusReport.currentAssignmentId == null
+                || !handoffFire.fireId.equals(record.statusReport.currentAssignmentId)) {
+            return;
+        }
+
+        if (pendingAssignment != null && pendingAssignment.fireId.equals(handoffFire.fireId)) {
             return;
         }
 
         boolean alreadyAssignedElsewhere = drones.values().stream()
                 .anyMatch(other -> other != record
-                        && other.assignedEvent != null
-                        && other.assignedEvent.id.equals(record.assignedEvent.id));
+                        && handoffFire.fireId.equals(other.assignedFireId));
         if (alreadyAssignedElsewhere) {
             return;
         }
@@ -823,15 +962,8 @@ public class SchedulerSubsystem implements Runnable {
             return;
         }
 
-        FireEvent handoffEvent = record.assignedEvent;
-        record.assignedEvent = null;
-        record.reroutePending = false;
-        if (record.address != null) {
-            t.send(record.address,
-                    new Message(MessageType.RELEASE_ASSIGNMENT, handoffEvent.id, "SCHEDULER", handoffEvent));
-        }
-        sendAssign(idleBaseDrone, handoffEvent);
-        logEvent("PARTIAL_FIRE_HANDOFF", handoffEvent.id, idleBaseDrone.droneId, "from=" + record.droneId);
+        sendAssign(idleBaseDrone, handoffFire, record.droneId);
+        logEvent("PARTIAL_FIRE_HANDOFF", handoffFire.fireId, idleBaseDrone.droneId, "from=" + record.droneId);
     }
 
     private void injectOperationalFault(FireEvent event) throws IOException {
@@ -862,7 +994,7 @@ public class SchedulerSubsystem implements Runnable {
             case DRONE_STUCK_MID_FLIGHT -> drones.values().stream()
                     .filter(record -> record.statusReport != null)
                     .filter(record -> record.statusReport.state == DroneOperationState.EN_ROUTE)
-                    .filter(record -> record.assignedEvent != null)
+                    .filter(record -> assignedFireRecord(record) != null)
                     .filter(record -> record.address != null)
                     .filter(record -> !record.unreachable)
                     .min(Comparator.<DroneRecord>comparingInt(record -> zoneDistance(record.currentZoneId(), event.zoneId))
@@ -871,7 +1003,7 @@ public class SchedulerSubsystem implements Runnable {
             case NOZZLE_JAMMED -> drones.values().stream()
                     .filter(record -> record.statusReport != null)
                     .filter(record -> record.statusReport.state == DroneOperationState.DROPPING_AGENT)
-                    .filter(record -> record.assignedEvent != null)
+                    .filter(record -> assignedFireRecord(record) != null)
                     .filter(record -> record.address != null)
                     .min(Comparator.<DroneRecord>comparingInt(record -> zoneDistance(record.currentZoneId(), event.zoneId))
                             .thenComparing(record -> record.droneId))
