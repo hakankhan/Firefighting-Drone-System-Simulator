@@ -449,6 +449,7 @@ public class SchedulerSubsystemTest {
             droneTransport.send(schedulerAddress, droneArrivedMessage("DRONE-1", "FIRE-1"));
             Thread.sleep(90);
             droneTransport.send(schedulerAddress, droneArrivedMessage("DRONE-1", "FIRE-1"));
+            droneTransport.send(schedulerAddress, idleStatusMessage("DRONE-1", 1, 1));
 
             fireTransport.send(schedulerAddress, fireEventMessage("FIRE-2", "14:03:15", 2, Severity.Low));
             ReceivedMessage secondAssignment = receiveUntilType(droneTransport, MessageType.ASSIGN, 5);
@@ -499,10 +500,11 @@ public class SchedulerSubsystemTest {
             assertEquals("FIRE-1", firstAssignment.message.correlationId);
             droneTransport.send(schedulerAddress, assignAckMessage("DRONE-1", "FIRE-1"));
             Thread.sleep(90);
+            droneTransport.send(schedulerAddress,
+                    enRouteStatusMessage("DRONE-1", 0, 1, "FIRE-1", Severity.Low, 0));
             droneTransport.send(schedulerAddress, fireCompleteMessage("DRONE-1", "FIRE-1", "14:03:15", 1, Severity.Low));
-
-            droneTransport.send(schedulerAddress, idleStatusMessage("DRONE-1", 0, 1));
             fireTransport.send(schedulerAddress, fireEventMessage("FIRE-2", "14:03:15", 2, Severity.Low));
+            droneTransport.send(schedulerAddress, idleStatusMessage("DRONE-1", 0, 1));
             ReceivedMessage secondAssignment = receiveUntilType(droneTransport, MessageType.ASSIGN, 5);
             assertEquals("FIRE-2", secondAssignment.message.correlationId);
             droneTransport.send(schedulerAddress, assignAckMessage("DRONE-1", "FIRE-2"));
