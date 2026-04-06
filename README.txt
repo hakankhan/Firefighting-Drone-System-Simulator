@@ -12,7 +12,7 @@ SYSC-3303:G1
   Worked on: Add gui visual displaying current drone status and amount of carried firefighting agent. Update tests.
 
 - Hakan Khan – 101237616  
-  Worked on: GUI components, GUI updates for drone state + active incidents, Sequence Diagrams, faults: nozzle jammed, drone stuck
+  Worked on: GUI components, GUI updates for drone state + active incidents, Sequence Diagrams, faults: nozzle jammed, drone stuck, events_file for demo
 
 - Random Hygaard – 101273397  
   Worked on:
