@@ -50,7 +50,7 @@ public class GUI {
             this.setLayout(new BoxLayout(this, BoxLayout.Y_AXIS));
             this.setBackground(Color.WHITE);
 
-            speedSlider = new JSlider(0, 50, speed);
+            speedSlider = new JSlider(0, 200, speed);
             speedSliderLabel = new JLabel("Speed: " + speed);
             scaleSlider = new JSlider(1, 100, 50);
             scaleSliderLabel = new JLabel("Scale: " + 50);
